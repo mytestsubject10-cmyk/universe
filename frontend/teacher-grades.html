@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grade Entry — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <!-- SheetJS is lazy-loaded by exportToExcel() so it works after SPA navigation
+       (Router only swaps .page-body, not <head>, so a <script> here would be
+       missing once the user lands on this page via the sidebar). -->
+  <style>
+    /* CA suggestion chip — appears below the CA input. Compact so it
+       doesn't blow the row height up too much, and clearly clickable. */
+    .ca-cell {
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .ca-hint-slot {
+      min-height: 16px;          /* reserve space so rows don't reflow when hints arrive */
+      font-size: 0.72em;
+      line-height: 1.1;
+    }
+    .ca-hint {
+      display: inline-flex; align-items: center; gap: 3px;
+      cursor: pointer;
+      color: #0f766e;            /* teal-700 — distinct from primary, reads as a hint */
+      background: #ecfdf5;       /* teal-50 */
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-weight: 600;
+      transition: background 0.1s, color 0.1s;
+      user-select: none;
+    }
+    .ca-hint:hover {
+      background: #d1fae5;       /* teal-100 */
+    }
+    .ca-hint-empty {
+      color: var(--text-muted, #9ca3af);
+      font-style: italic;
+    }
+    .ca-hint-loading {
+      color: var(--text-muted, #9ca3af);
+    }
+
+    /* Presence column: small read-only display showing the computed /20 value
+       and the underlying absence count. Muted by default; red when the
+       4-absence cap is hit so the teacher's eye lands on at-risk students. */
+    .presence-cell { text-align: center; font-size: 0.85em; line-height: 1.25; }
+    .presence-cell .val { font-weight: 700; }
+    .presence-cell .abs { color: var(--text-muted, #9ca3af); font-size: 0.85em; }
+    .presence-cell.is-zero .val { color: #c2410c; }
+    .presence-cell.is-zero .abs { color: #c2410c; }
+    .presence-cell .unknown { color: var(--text-muted, #9ca3af); font-style: italic; }
+
+    /* Resit badge — only shown when needs_resit === true. */
+    .resit-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: #fff3e0; color: #6f3d00;
+      border: 1px solid #ffd9a8; border-radius: 999px;
+      padding: 2px 9px; font-size: 0.72em; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .resit-badge::before { content: "⚠"; }
+
+    /* The shared stylesheet only defines .grid-3 and .grid-4. Add a local
+       5-column variant for the summary tile row, with the same single-column
+       fallback the others have at narrow widths. */
+    .grid-5 {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 16px;
+    }
+    @media (max-width: 768px) {
+      .grid-5 { grid-template-columns: 1fr; }
+    }
+
+    /* Pending-grades subtle highlight on the module dropdown's options.
+       Browsers don't let us style <option> heavily, but adding a count in
+       the option text itself works in every browser. */
+
+    /* Make the CA-hint chip optional once the teacher has typed a TD value:
+       the suggestion is no longer relevant, so hiding it reduces noise. */
+    .ca-cell.has-value .ca-hint-slot { display: none; }
+
+    /* Banner that explains the Grading-Queue relationship — shown once,
+       dismissible. Sits just above the table on first visit. */
+    .gq-banner {
+      display: flex; align-items: flex-start; gap: 10px;
+      background: #ecfdf5; border: 1px solid #a7f3d0;
+      color: #065f46;
+      padding: 10px 14px; border-radius: 8px;
+      margin-bottom: 12px;
+      font-size: 0.88em; line-height: 1.4;
+    }
+    .gq-banner a { color: #047857; font-weight: 600; text-decoration: underline; }
+    .gq-banner .close-x {
+      cursor: pointer; opacity: 0.6;
+      background: none; border: none; color: inherit;
+      font-size: 1.2em; line-height: 1; padding: 0 4px;
+      margin-left: auto;
+    }
+    .gq-banner .close-x:hover { opacity: 1; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <!--
+        Filter row.  Three independent dropdowns:
+          1. Module     — name only (no section). Selecting one loads its grades.
+          2. Group      — dynamically populated from the loaded grade rows;
+                          defaults to "All groups". Filters the table client-
+                          side without re-hitting the API.
+          3. Semester   — same as before; switching it reloads the data from
+                          the server because grades are partitioned by semester.
+      -->
+      <div class="flex justify-between items-center mb-3" style="flex-wrap:wrap; gap:10px;">
+        <div class="flex gap-2" style="flex-wrap:wrap;">
+          <select class="form-control" style="max-width:280px;background:white;"
+                  id="module-select" onchange="loadModuleGrades()"
+                  title="Pick which module's grades to enter">
+            <option value="">Select a module…</option>
+          </select>
+          <select class="form-control" style="max-width:180px;background:white;"
+                  id="group-select" onchange="applyRowFilters()" disabled
+                  title="Filter the visible rows by student group">
+            <option value="">All groups</option>
+          </select>
+        </div>
+        <div class="flex gap-2">
+          <select class="form-control" style="max-width:180px;background:white;"
+                  id="sem-select"
+                  onchange="onSemesterChange()"
+                  title="Switching semester reloads the grade list for that period">
+            <option value="1">Semester 1</option>
+            <option value="2">Semester 2</option>
+          </select>
+          <button class="btn-outline primary auto-w" onclick="exportToExcel()" id="export-btn" style="display:none;">📥 Export Excel</button>
+          <button class="btn-primary auto-w" onclick="saveAllGrades()">💾 Save All Grades</button>
+        </div>
+      </div>
+
+      <div class="card mb-3" id="grade-summary" style="display:none;">
+        <div class="grid grid-5">
+          <div class="text-center"><div class="stat-value" id="gs-total">—</div><div class="stat-label">Students</div></div>
+          <div class="text-center"><div class="stat-value text-success" id="gs-passed">—</div><div class="stat-label">Passed</div></div>
+          <div class="text-center"><div class="stat-value text-danger" id="gs-failed">—</div><div class="stat-label">Failed</div></div>
+          <div class="text-center">
+            <div class="stat-value" id="gs-pending" style="color:#b45309;">—</div>
+            <div class="stat-label">Ungraded</div>
+          </div>
+          <div class="text-center"><div class="stat-value" id="gs-avg">—</div><div class="stat-label">Class Avg / 20</div></div>
+        </div>
+      </div>
+
+      <!-- Grade Submission Request banner — only shown when admin has opened grading for the selected module -->
+      <div id="submission-request-banner" style="display:none; margin-bottom:16px; padding:14px 18px; border-radius:10px; background:#fef3c7; border:1px solid #f59e0b; align-items:flex-start; gap:12px;">
+        <span style="font-size:1.3em; flex-shrink:0;">📋</span>
+        <div style="flex:1;">
+          <strong id="srb-title">Grade Submission Required</strong>
+          <p id="srb-body" style="margin:4px 0 0; font-size:0.93em; color:#78350f;"></p>
+        </div>
+      </div>
+
+      <!-- First-visit explainer for the relationship between this page and
+           the Grading Queue. Sits between the summary tiles and the table,
+           dismissible, doesn't reappear in the same browser session. -->
+      <div class="gq-banner" id="gq-banner" style="display:none;">
+        <span style="font-size:1.15em;">💡</span>
+        <div>
+          <strong>Two places to grade:</strong>
+          this page is where you enter the <em>Midterm</em>, <em>TD</em>, and <em>Exam</em>
+          marks that make up the final grade. The
+          <a href="grading-queue.html">Grading Queue</a> is where you score the
+          individual assignment submissions that feed into the TD suggestion
+          chip below each TD input. Score assignments there → click the
+          suggestion chip here to fill in TD automatically.
+        </div>
+        <button class="close-x" type="button"
+                onclick="dismissGqBanner()" title="Don't show again this session">✕</button>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>ID Number</th>
+                <th>Midterm /20</th>
+                <th>TD /20</th>
+                <th>Exam /20</th>
+                <th>Oral Resit /20</th>
+                <th>Written Resit /20</th>
+                <th title="Computed from attendance — 20 unless > 4 absences (justified or not), then 0">Presence /20</th>
+                <th>Final (auto)</th>
+                <th title="Student needs the resit when their final < 60% of the class average for this module/year/semester">Resit?</th>
+              </tr>
+            </thead>
+            <tbody id="grade-entry-tbody">
+              <tr><td colspan="10" class="text-center text-muted" style="padding:48px;">Select a module to begin entering grades.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="text-muted text-xs mt-2">
+        <strong>Final =</strong>
+        0.6 × max(exam, oral resit, written resit)
+        + 0.4 × (0.5 × midterm + 0.4 × TD + 0.1 × presence).
+        Presence is 0 once a student has more than 4 absences (justified or not).
+      </p>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Grade Entry', 'TEACHER')) throw new Error('Auth failed');
+let _students = [], _moduleId = null, _moduleName = '';
+
+/**
+ * Guess the current semester from today's date. Algerian academic calendar:
+ *   S1 = September → January
+ *   S2 = February → August
+ * Used to default the dropdown so the teacher lands on the right view
+ * instead of always seeing S1 even when it's May.
+ */
+function currentSemester() {
+  // 0-based: 0=Jan, 8=Sep
+  const m = new Date().getMonth();
+  return (m >= 8 || m <= 0) ? 1 : 2;
+}
+
+async function init() {
+  try {
+    // Default the semester picker to "now" before doing anything else, so
+    // the first load uses the right value.
+    document.getElementById('sem-select').value = String(currentSemester());
+
+    // Load submission requests in parallel with modules — used by the banner
+    const [modules, submissionRequests] = await Promise.all([
+      API.teacher.getModules(),
+      _get('/grade-submissions/my').catch(() => [])
+    ]);
+    window._submissionRequests = Array.isArray(submissionRequests) ? submissionRequests : [];
+
+    const sel = document.getElementById('module-select');
+    // Dedupe by module name — same module taught across multiple sections
+    // should appear once. Keep the first module_id encountered for each name;
+    // grades are keyed by module_id, so this picks one canonical id per name.
+    const byName = new Map();
+    modules.forEach(m => {
+      const key = (m.name || '').trim();
+      if (!key) return;
+      if (!byName.has(key)) byName.set(key, m);
+    });
+    [...byName.values()]
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      .forEach(m => {
+        const o = document.createElement('option');
+        o.value = m.module_id;
+        o.textContent = m.name;
+        sel.appendChild(o);
+      });
+    const urlModule = new URLSearchParams(location.search).get('module');
+    const urlSem    = new URLSearchParams(location.search).get('sem');
+    if (urlSem) document.getElementById('sem-select').value = urlSem;
+    if (urlModule) { sel.value = urlModule; loadModuleGrades(); }
+
+    // First-visit explainer banner (dismissible). Sits in sessionStorage so
+    // it doesn't pop up again in the same tab, but reappears on a fresh login
+    // — useful given the page is rarely visited.
+    maybeShowGqBanner();
+  } catch(e) {
+    Utils.toast('Failed to load modules.', 'error');
+  }
+}
+
+/**
+ * Switching the semester dropdown reloads the grade list. Previously this
+ * dropdown only affected the *save* call, so the table was a mix of S1/S2
+ * rows and the filter looked broken to the teacher.
+ */
+function onSemesterChange() {
+  if (_moduleId) loadModuleGrades();
+}
+
+/**
+ * The Grading-Queue explainer banner. Shown once per browser session so
+ * teachers landing on this page for the first time after login understand
+ * the relationship to the Grading Queue page. Suppressed once dismissed.
+ *
+ * sessionStorage (rather than localStorage) is intentional — we want the
+ * banner to come back occasionally so new staff hires don't go forever
+ * without seeing it, but it shouldn't nag a teacher who saw it 30s ago.
+ */
+function maybeShowGqBanner() {
+  try {
+    if (sessionStorage.getItem('gq-banner-dismissed') === '1') return;
+  } catch { /* private-browsing: just show the banner */ }
+  const el = document.getElementById('gq-banner');
+  if (el) el.style.display = 'flex';
+}
+function dismissGqBanner() {
+  const el = document.getElementById('gq-banner');
+  if (el) el.style.display = 'none';
+  try { sessionStorage.setItem('gq-banner-dismissed', '1'); } catch {}
+}
+
+async function loadModuleGrades() {
+  _moduleId = document.getElementById('module-select').value;
+  if (!_moduleId) return;
+  const sel = document.getElementById('module-select');
+  _moduleName = sel.options[sel.selectedIndex]?.textContent || 'Grades';
+  // The semester filter is now applied on the server side — see
+  // GradeService.getModuleGrades(moduleId, semester).
+  const sem = parseInt(document.getElementById('sem-select').value);
+  try {
+    // Fetch grades AND the roster in parallel. The roster is a tiny lookup
+    // table the new /api/modules/{id}/students endpoint returns; we merge
+    // its group_number onto each grade row so the group filter has data
+    // even when the (older) GradeResponse JSON doesn't include it.
+    const [grades, roster] = await Promise.all([
+      API.grades.getModuleGrades(_moduleId, sem),
+      API.courses.getStudents(_moduleId).catch(() => [])
+    ]);
+    const byStudent = new Map();
+    (roster || []).forEach(r => byStudent.set(r.student_id, r));
+    _students = grades.map(g => {
+      // Don't overwrite group_number if the backend already set it.
+      if (g.group_number === null || g.group_number === undefined) {
+        const r = byStudent.get(g.student_id);
+        if (r) {
+          g.group_number = r.group_number;
+          g.student_section_name = r.section_name;
+          if (!g.student_number) g.student_number = r.student_id_number;
+        }
+      }
+      return g;
+    });
+    populateGroupOptions(_students);
+    applyRowFilters();
+    document.getElementById('grade-summary').style.display = 'block';
+    document.getElementById('export-btn').style.display = _students.length ? 'inline-flex' : 'none';
+    // Fire-and-forget CA suggestions; the row chips fill in as results land.
+    // Failing here is non-fatal — the grade table works without hints.
+    fetchCaSuggestions().catch(() => {});
+  } catch(e) {
+    Utils.toast('Failed to load grades.', 'error');
+  }
+}
+
+/**
+ * Build the group dropdown from the distinct group_number values present in
+ * `rows`. Preserves the user's current selection if it still exists; falls
+ * back to "All groups" otherwise. Disables the control entirely when there
+ * are no groups (e.g. legacy data without student profiles).
+ */
+function populateGroupOptions(rows) {
+  const sel = document.getElementById('group-select');
+  const prev = sel.value;
+  const groups = [...new Set(rows
+        .map(r => r.group_number)
+        .filter(g => g !== null && g !== undefined))]
+        .sort((a, b) => Number(a) - Number(b));
+  if (groups.length === 0) {
+    // Either no module is loaded yet, OR the backend isn't sending group_number.
+    // Make this obvious to the teacher instead of silently disabling the
+    // dropdown — they should know the filter is unavailable.
+    sel.innerHTML = '<option value="">All groups (no group info)</option>';
+    sel.disabled  = true;
+    return;
+  }
+  sel.innerHTML = '<option value="">All groups</option>' +
+    groups.map(g => `<option value="${g}">Group ${g}</option>`).join('');
+  // Restore previous selection if still valid; otherwise default to "all".
+  sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+  sel.disabled = false;
+}
+
+/**
+ * Re-render the table & summary against the in-memory `_students` array
+ * after applying the currently-selected Group filter. Called by both the
+ * Group dropdown's onchange and loadModuleGrades. Does NOT hit the API.
+ */
+function applyRowFilters() {
+  const g = document.getElementById('group-select').value;
+  const filtered = g
+    ? _students.filter(s => String(s.group_number) === String(g))
+    : _students;
+  renderGradeTable(filtered);
+  updateSummary(filtered);
+}
+
+/**
+ * Fetch a CA suggestion for every student in the loaded module and render
+ * the hint chip into each row. We do this AFTER the table is on screen so
+ * the user gets instant feedback for inputs and doesn't wait on the
+ * suggestions network round-trip.
+ *
+ * Suggestions come from /api/grades/suggest-ca and are computed from the
+ * student's GRADED assignments only. Ungraded/missing assignments are
+ * intentionally excluded — see backend AssignmentService.suggestCa.
+ */
+async function fetchCaSuggestions() {
+  if (!_students || !_students.length) return;
+  // 30ish parallel requests is fine for a typical module size. If your
+  // sections grow to 100+ students you may want to add a small queue.
+  const results = await Promise.allSettled(
+    _students.map(s => API.grades.suggestCa(s.student_id || s.user_id, _moduleId))
+  );
+  results.forEach((r, idx) => {
+    if (r.status !== 'fulfilled' || !r.value) return;
+    renderCaHint(idx, r.value);
+  });
+}
+
+function renderCaHint(idx, info) {
+  const cell = document.getElementById(`ca-hint-${idx}`);
+  if (!cell) return;
+  const v = info.suggested_ca;
+  if (v === null || v === undefined) {
+    // Nothing graded yet — useful to communicate so the teacher knows
+    // there's no signal here (vs assuming the system is broken).
+    cell.innerHTML = `<span class="ca-hint-empty" title="No graded assignments yet">no data</span>`;
+    return;
+  }
+  const formatted = Number(v).toFixed(2);
+  // The chip is clickable: click fills the CA input and fires the change
+  // handler so the running average / final mark updates immediately.
+  cell.innerHTML = `
+    <span class="ca-hint" title="From ${info.graded_count} graded assignment(s). Click to fill."
+          onclick="applyCaSuggestion(${idx}, ${formatted})">
+      💡 ${formatted}
+    </span>`;
+}
+
+function applyCaSuggestion(idx, value) {
+  const input = document.querySelector(
+    `input[data-idx="${idx}"][data-field="continuous_assessment_mark"]`);
+  if (!input) return;
+  input.value = value;
+  // Trigger the existing change handler so summary + final mark recompute.
+  onGradeChange(idx, 'continuous_assessment_mark', value);
+}
+
+function renderGradeTable(students) {
+  const tbody = document.getElementById('grade-entry-tbody');
+  if (!students.length) {
+    tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted" style="padding:48px;">No students enrolled.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = students.map((s, idx) => {
+    // ── Final mark + Passed/Failed pill ──────────────────────────────
+    const fi = s.final_mark !== null && s.final_mark !== undefined
+      ? `<strong class="text-primary">${parseFloat(s.final_mark).toFixed(2)}</strong> <span class="badge ${s.final_mark>=10?'badge-success':'badge-danger'}" style="font-size:0.72em;">${s.final_mark>=10?'Passed':'Failed'}</span>`
+      : '<span class="text-muted text-sm">Auto-calculated</span>';
+
+    // ── Presence cell ────────────────────────────────────────────────
+    // The backend ships absence_count + presence_mark; we render both so
+    // the teacher can see *why* a student lost their presence point.
+    let presenceCell;
+    if (s.presence_mark === null || s.presence_mark === undefined) {
+      presenceCell = `<div class="presence-cell"><span class="unknown">—</span></div>`;
+    } else {
+      const pmark = Number(s.presence_mark).toFixed(0);
+      const abs   = s.absence_count ?? 0;
+      const klass = Number(s.presence_mark) === 0 ? 'presence-cell is-zero' : 'presence-cell';
+      presenceCell = `
+        <div class="${klass}">
+          <div class="val">${pmark}/20</div>
+          <div class="abs">${abs} ${abs === 1 ? 'absence' : 'absences'}</div>
+        </div>`;
+    }
+
+    // ── Resit cell ────────────────────────────────────────────────────
+    const resitCell = s.needs_resit === true
+      ? `<span class="resit-badge" title="Final &lt; 60% of class average">Needs resit</span>`
+      : (s.needs_resit === false
+          ? `<span class="text-muted text-xs">—</span>`
+          : `<span class="text-muted text-xs" title="Cohort average not available yet">—</span>`);
+
+    // The CA-hint chip is only useful when the teacher hasn't filled in TD yet.
+    // Once they have, the assignment-derived suggestion is just visual noise
+    // (and the "no data" placeholder, in particular, can read as an error).
+    const tdHasValue = s.continuous_assessment_mark !== null && s.continuous_assessment_mark !== undefined && s.continuous_assessment_mark !== '';
+    const caCellClass = tdHasValue ? 'ca-cell has-value' : 'ca-cell';
+
+    function inp(field, val) {
+      return `<input type="number" min="0" max="20" step="0.5" class="form-control grade-inp" style="width:72px;padding:6px 10px;text-align:center;" data-idx="${idx}" data-field="${field}" value="${val!==null&&val!==undefined?val:''}" placeholder="—" onchange="onGradeChange(${idx},'${field}',this.value)">`;
+    }
+    return `<tr>
+      <td class="fw-600 text-primary">${Utils.esc(s.student_name)}</td>
+      <td class="text-muted text-sm">${Utils.esc(s.student_number || '')}</td>
+      <td>${inp('midterm_mark', s.midterm_mark)}</td>
+      <td>
+        <div class="${caCellClass}" id="ca-cell-${idx}">
+          ${inp('continuous_assessment_mark', s.continuous_assessment_mark)}
+          <div id="ca-hint-${idx}" class="ca-hint-slot"><span class="ca-hint-loading">…</span></div>
+        </div>
+      </td>
+      <td>${inp('final_exam_mark', s.final_exam_mark)}</td>
+      <td>${inp('oral_resit', s.oral_resit)}</td>
+      <td>${inp('written_resit', s.written_resit)}</td>
+      <td>${presenceCell}</td>
+      <td id="final-${idx}">${fi}</td>
+      <td id="resit-${idx}">${resitCell}</td>
+    </tr>`;
+  }).join('');
+}
+
+function onGradeChange(idx, field, value) {
+  _students[idx][field] = value === '' ? null : parseFloat(value);
+  const s = _students[idx];
+
+  // Live-toggle the CA-hint visibility when the teacher types into the TD
+  // input. The chip is irrelevant the moment they've made a decision, so it
+  // melts away — and the "no data" placeholder, which looks like an error to
+  // a teacher reading a populated row, goes with it.
+  if (field === 'continuous_assessment_mark') {
+    const cell = document.getElementById(`ca-cell-${idx}`);
+    if (cell) {
+      const hasValue = value !== null && value !== undefined && value !== '';
+      cell.classList.toggle('has-value', hasValue);
+    }
+  }
+
+  // Live preview of the formula that the DB trigger will run after save.
+  // We mirror it exactly so the number the teacher sees doesn't shift
+  // when they hit "Save all grades".
+  //
+  //   effective_exam = max(final_exam, oral_resit, written_resit)
+  //   CC             = 0.5*midterm + 0.4*TD + 0.1*presence
+  //   final          = 0.6*effective_exam + 0.4*CC
+  //
+  // Presence comes from the server (presence_mark) and is *not* something
+  // the teacher edits here, so we just reuse whatever the row was loaded
+  // with. If it's missing we assume full credit, same as the DB function's
+  // 3-arg fallback overload — the number will reconcile to the truth after
+  // the save round-trip.
+  const exam = Math.max(
+    Number(s.final_exam_mark) || 0,
+    Number(s.oral_resit)      || 0,
+    Number(s.written_resit)   || 0
+  );
+  const mid = Number(s.midterm_mark)              || 0;
+  const td  = Number(s.continuous_assessment_mark) || 0;
+  const presence = (s.presence_mark === null || s.presence_mark === undefined)
+                 ? 20
+                 : Number(s.presence_mark);
+
+  const cc = 0.5 * mid + 0.4 * td + 0.1 * presence;
+  const fm = (0.6 * exam + 0.4 * cc);
+
+  // Only show the computed value once at least one of the three real marks
+  // has been entered. An empty row stays "Auto-calculated".
+  const anyEntered = [s.midterm_mark, s.continuous_assessment_mark, s.final_exam_mark]
+    .some(v => v !== null && v !== undefined && v !== '');
+  if (anyEntered) {
+    const f = fm.toFixed(2);
+    _students[idx].final_mark = parseFloat(f);
+    document.getElementById(`final-${idx}`).innerHTML =
+      `<strong class="text-primary">${f}</strong> ` +
+      `<span class="badge ${f>=10?'badge-success':'badge-danger'}" style="font-size:0.72em;">` +
+      `${f>=10?'Passed':'Failed'}</span>`;
+  }
+
+  updateSummary();
+  // Resit eligibility depends on the *class* average, which has just shifted
+  // because one student's final changed. Re-evaluate every row's badge.
+  recomputeResitFlags();
+}
+
+/**
+ * Recompute the "Needs resit" badge for every visible student based on the
+ * current in-memory final marks. Threshold = 0.6 × class average over rows
+ * that already have a final mark. Mirrors the backend rule, applied client-
+ * side so the column reacts immediately as the teacher types — and stays
+ * in sync after Save All when the server returns refreshed values.
+ */
+function recomputeResitFlags() {
+  if (!_students || !_students.length) return;
+  const finals = _students
+    .map(s => Number(s.final_mark))
+    .filter(v => !isNaN(v));
+  if (!finals.length) return;
+  const avg = finals.reduce((a, b) => a + b, 0) / finals.length;
+  const threshold = 0.6 * avg;
+  _students.forEach((s, idx) => {
+    const cell = document.getElementById(`resit-${idx}`);
+    if (!cell) return;
+    const fm = Number(s.final_mark);
+    if (isNaN(fm)) {
+      cell.innerHTML = `<span class="text-muted text-xs">—</span>`;
+      s.needs_resit = null;
+      return;
+    }
+    const needs = fm < threshold;
+    s.needs_resit = needs;
+    cell.innerHTML = needs
+      ? `<span class="resit-badge" title="Final ${fm.toFixed(2)} &lt; 60% × class avg ${avg.toFixed(2)} = ${threshold.toFixed(2)}">Needs resit</span>`
+      : `<span class="text-muted text-xs">—</span>`;
+  });
+}
+
+function updateSummary(rows) {
+  // Summary reflects whatever rows are currently visible. If `rows` is omitted,
+  // fall back to the full _students list — preserves the old behaviour for
+  // any callers that still call updateSummary() with no args.
+  const list = rows || _students;
+  // "Final mark present" means the trigger has run for that row, i.e. enough
+  // fields were entered to compute a final. We treat the rest as "ungraded".
+  const withFinal = list.filter(s => s.final_mark !== null && s.final_mark !== undefined);
+  const passed = withFinal.filter(s => Number(s.final_mark) >= 10).length;
+  const pending = list.length - withFinal.length;
+  const avg = withFinal.length
+    ? (withFinal.reduce((sum, s) => sum + parseFloat(s.final_mark), 0) / withFinal.length).toFixed(2)
+    : '—';
+  document.getElementById('gs-total').textContent  = list.length;
+  document.getElementById('gs-passed').textContent = passed;
+  document.getElementById('gs-failed').textContent = withFinal.length - passed;
+  document.getElementById('gs-pending').textContent = pending;
+  document.getElementById('gs-avg').textContent    = avg;
+
+  const sem = document.getElementById('sem-select').value;
+
+  // Submission request banner — show if admin has opened grading for this module+semester
+  const banner = document.getElementById('submission-request-banner');
+  if (banner && window._submissionRequests) {
+    const req = window._submissionRequests.find(
+      r => r.module_id === _moduleId && String(r.semester) === String(sem) && r.status === 'PENDING'
+    );
+    if (req) {
+      banner.style.display = 'flex';      document.getElementById('srb-title').textContent =
+        pending === 0
+          ? '✓ All grades submitted for this module'
+          : `Grade Submission Required — ${pending} student${pending !== 1 ? 's' : ''} left`;
+      const deadlineStr = req.deadline
+        ? ' Deadline: ' + new Date(req.deadline).toLocaleDateString() + '.'
+        : '';
+      document.getElementById('srb-body').textContent =
+        `The administration has requested final grades for ${_moduleName} (S${sem}).${deadlineStr}`;
+      if (pending === 0) {
+        banner.style.background = '#dcfce7';
+        banner.style.borderColor = '#16a34a';
+        document.getElementById('srb-title').style.color = '#15803d';
+        document.getElementById('srb-body').style.color = '#166534';
+      } else {
+        banner.style.background = '#fef3c7';
+        banner.style.borderColor = '#f59e0b';
+        document.getElementById('srb-title').style.color = '#92400e';
+        document.getElementById('srb-body').style.color = '#78350f';
+      }
+    } else {
+      banner.style.display = 'none';
+    }
+  }
+
+  // Only toast (once per module+semester load) when a submission request is active
+  // and the teacher still has ungraded students — not on every visit.
+  const toastKey = `${_moduleId}/S${sem}`;
+  const hasActiveRequest = window._submissionRequests &&
+    window._submissionRequests.some(
+      r => r.module_id === _moduleId && String(r.semester) === String(sem) && r.status === 'PENDING'
+    );
+  if (hasActiveRequest && pending > 0 && window._pendingToastedFor !== toastKey) {
+    Utils.toast(
+      `${pending} student${pending === 1 ? ' needs' : 's need'} final marks for ${_moduleName} (S${sem}).`,
+      'info'
+    );
+    window._pendingToastedFor = toastKey;
+  }
+}
+
+async function saveAllGrades() {
+  if (!_moduleId) { Utils.toast('Please select a module first.','warning'); return; }
+  const sem = parseInt(document.getElementById('sem-select').value);
+  // Only send the fields the backend expects (GradeRequest). Don't splat the
+  // whole row — derived fields (presence_mark, needs_resit, student_name…)
+  // aren't part of the contract and we don't want them slipping in.
+  try {
+    let saved = 0;
+    for (const s of _students) {
+      const hasAnyMark = [
+        s.midterm_mark, s.continuous_assessment_mark,
+        s.final_exam_mark, s.oral_resit, s.written_resit
+      ].some(v => v !== null && v !== undefined && v !== '');
+      if (!hasAnyMark) continue;
+
+      await API.grades.upsert({
+        student_id:                  s.student_id,
+        module_id:                   _moduleId,
+        semester:                    sem,
+        midterm_mark:                s.midterm_mark                ?? null,
+        continuous_assessment_mark:  s.continuous_assessment_mark  ?? null,
+        final_exam_mark:             s.final_exam_mark             ?? null,
+        oral_resit:                  s.oral_resit                  ?? null,
+        written_resit:               s.written_resit               ?? null,
+      });
+      saved++;
+    }
+    Utils.toast(`Saved ${saved} grade${saved === 1 ? '' : 's'}.`, 'success');
+    // Refresh from the server: the trigger will have recomputed final_mark
+    // with presence factored in, and the cohort average / needs_resit fields
+    // now reflect the updated state. Reload so what the teacher sees matches
+    // what every other view will show.
+    await loadModuleGrades();
+  } catch (e) {
+    Utils.toast('Failed to save some grades.', 'error');
+  }
+}
+
+function exportToExcel() {
+  if (!_students.length) { Utils.toast('No grades to export.','warning'); return; }
+  // Lazy-load SheetJS the first time it's needed (works after SPA navigation
+  // because <head> isn't re-executed when only .page-body is swapped).
+  if (typeof window.XLSX === 'undefined') {
+    Utils.toast('Loading Excel library…', 'info');
+    const s = document.createElement('script');
+    s.src = 'https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js';
+    s.onload = _buildExcel;
+    s.onerror = () => Utils.toast('Could not load Excel library.', 'error');
+    document.head.appendChild(s);
+    return;
+  }
+  _buildExcel();
+}
+
+function _buildExcel() {
+  const sem = document.getElementById('sem-select').value;
+  const moduleSel = document.getElementById('module-select');
+  const moduleLabel = moduleSel.options[moduleSel.selectedIndex]?.textContent || 'Grades';
+
+  // Build worksheet data. Column order matches the on-screen table.
+  const rows = [
+    ['Student', 'ID Number', 'Midterm /20', 'TD /20', 'Exam /20',
+     'Oral Resit /20', 'Written Resit /20',
+     'Absences', 'Presence /20', 'Final Mark /20', 'Result', 'Needs Resit'],
+    ..._students.map(s => [
+      s.student_name || '',
+      s.student_number || '',
+      s.midterm_mark               ?? '',
+      s.continuous_assessment_mark ?? '',
+      s.final_exam_mark            ?? '',
+      s.oral_resit                 ?? '',
+      s.written_resit              ?? '',
+      s.absence_count              ?? '',
+      s.presence_mark              ?? '',
+      s.final_mark != null ? parseFloat(s.final_mark).toFixed(2) : '',
+      s.final_mark != null ? (s.final_mark >= 10 ? 'Passed' : 'Failed') : 'Pending',
+      s.needs_resit === true ? 'Yes' : (s.needs_resit === false ? 'No' : '')
+    ])
+  ];
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+
+  // Column widths (one per column, in order)
+  ws['!cols'] = [
+    { wch: 28 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 9 },
+    { wch: 12 }, { wch: 14 }, { wch: 9 }, { wch: 11 },
+    { wch: 12 }, { wch: 10 }, { wch: 12 }
+  ];
+
+  XLSX.utils.book_append_sheet(wb, ws, `S${sem}`);
+
+  const safeName = moduleLabel.replace(/[^a-zA-Z0-9\s]/g, '').trim().replace(/\s+/g, '_');
+  XLSX.writeFile(wb, `Grades_${safeName}_S${sem}.xlsx`);
+  Utils.toast('Excel file exported!', 'success');
+}
+
+init().catch(e => console.error(e));
+</script>
+</body>
+</html>

@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Justifications — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .just-card {
+      border-left: 4px solid #ffa726;
+      padding: 18px 22px;
+      margin-bottom: 14px;
+    }
+    .just-meta {
+      font-size: 0.85em;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+    }
+    .just-reason {
+      background: #fafafa;
+      padding: 12px 14px;
+      border-radius: 6px;
+      white-space: pre-wrap;
+      margin: 10px 0;
+      font-size: 0.92em;
+      line-height: 1.5;
+    }
+    .just-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .just-actions textarea {
+      flex: 1;
+      min-width: 240px;
+      min-height: 38px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.88em;
+      resize: vertical;
+    }
+    .btn-approve {
+      background: #2e7d32; color: white; border: none;
+      padding: 9px 16px; border-radius: 6px; font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-approve:hover { background: #256528; }
+    .btn-reject {
+      background: #c62828; color: white; border: none;
+      padding: 9px 16px; border-radius: 6px; font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-reject:hover { background: #a01f1f; }
+    .doc-link {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 8px 14px; background: var(--secondary-light);
+      color: var(--primary); border-radius: 6px;
+      text-decoration: none; font-weight: 600; font-size: 0.88em;
+    }
+    .doc-link:hover { background: var(--secondary); }
+    .empty-state {
+      text-align: center; padding: 60px 20px;
+      color: var(--text-muted);
+    }
+    .empty-state .big { font-size: 3em; margin-bottom: 12px; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+
+      <div class="flex justify-between items-center mb-3">
+        <h2 class="serif text-primary" style="font-size:1.5rem;">Pending Justifications</h2>
+        <span class="text-muted text-sm" id="count-pill"></span>
+      </div>
+
+      <div id="list-container">
+        <div class="card skeleton" style="height:140px;margin-bottom:12px;"></div>
+        <div class="card skeleton" style="height:140px;margin-bottom:12px;"></div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Justifications')) throw new Error('Auth failed');
+
+const SESSION_TYPE_LABEL = { LECTURE: 'Lecture', TUTORIAL: 'Tutorial', PRACTICAL: 'Practical' };
+
+function fmt(dt) {
+  if (!dt) return '—';
+  const d = new Date(dt);
+  return d.toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  });
+}
+
+function render(rows) {
+  const container = document.getElementById('list-container');
+  const pill = document.getElementById('count-pill');
+  pill.textContent = rows.length === 0 ? '' :
+                    rows.length === 1 ? '1 pending review' :
+                    `${rows.length} pending review`;
+
+  if (rows.length === 0) {
+    container.innerHTML = `
+      <div class="card empty-state">
+        <div class="big">✓</div>
+        <div class="serif" style="font-size:1.2em;margin-bottom:6px;">All caught up</div>
+        <div>No justifications waiting for review.</div>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = rows.map(r => {
+    const sess = r.session || {};
+    const stu  = r.student || {};
+    const typeLabel = SESSION_TYPE_LABEL[sess.session_type] || sess.session_type || 'Session';
+
+    return `
+      <div class="card just-card" id="row-${r.attendance_id}">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div>
+            <div class="fw-600" style="font-size:1.05em;">
+              ${Utils.esc(stu.full_name || 'Unknown student')}
+            </div>
+            <div class="just-meta">
+              ${Utils.esc(stu.email || '')}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div class="fw-600">${Utils.esc(sess.module_name || '—')}</div>
+            <div class="just-meta">
+              ${typeLabel} · ${fmt(sess.start_time)}
+            </div>
+          </div>
+        </div>
+
+        <div class="just-reason">${Utils.esc(r.justification_details || '(no reason given)')}</div>
+
+        ${r.document_path ? `
+          <a class="doc-link" href="${r.document_path}" target="_blank" rel="noopener">
+            📎 View supporting document
+          </a>` : ''}
+
+        <div class="just-actions">
+          <textarea id="note-${r.attendance_id}" placeholder="Optional note for the student…"></textarea>
+          <button class="btn-approve" onclick="review(${r.attendance_id}, true)">✓ Approve</button>
+          <button class="btn-reject"  onclick="review(${r.attendance_id}, false)">✕ Reject</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function load() {
+  try {
+    const rows = await API.justifications.listPending();
+    render(rows);
+  } catch (e) {
+    document.getElementById('list-container').innerHTML =
+      `<div class="card"><div class="text-muted">Failed to load: ${Utils.esc(e.message)}</div></div>`;
+  }
+}
+
+async function review(attendanceId, approve) {
+  const note = document.getElementById(`note-${attendanceId}`).value.trim();
+  const row  = document.getElementById(`row-${attendanceId}`);
+  row.style.opacity = '0.5';
+  try {
+    await API.justifications.review(attendanceId, approve, note);
+    Utils.toast(approve ? 'Justification approved.' : 'Justification rejected.', 'success');
+    load();
+  } catch (e) {
+    row.style.opacity = '1';
+    Utils.toast(e.message || 'Action failed.', 'error');
+  }
+}
+
+load();
+</script>
+</body>
+</html>

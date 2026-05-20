@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Discussions — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .disc-toolbar {
+      display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+      margin-bottom: 16px;
+    }
+    .disc-toolbar input { flex: 1; min-width: 200px; border-radius: 20px; }
+    .disc-toolbar select { min-width: 180px; }
+
+    .tag-chip {
+      display: inline-block; font-size: 0.72em; font-weight: 600;
+      padding: 3px 10px; border-radius: 12px; background: var(--secondary-light);
+      color: var(--primary); text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .role-tiny {
+      font-size: 0.65em; padding: 2px 7px; border-radius: 10px;
+      font-weight: 600; margin-left: 6px; text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .role-tiny.STUDENT { background: #e3f2fd; color: #1565c0; }
+    .role-tiny.TEACHER { background: #fce4ec; color: #ad1457; }
+    .role-tiny.ADMIN   { background: #fff3e0; color: #e65100; }
+    .role-tiny.DEVELOPER { background: #f3e5f5; color: #6a1b9a; }
+
+    .resolved-badge {
+      font-size: 0.7em; font-weight: 700;
+      background: #2e7d32; color: white; padding: 2px 9px; border-radius: 10px;
+    }
+
+    .thread-card { cursor: pointer; transition: border-color 0.15s; border-left: 4px solid transparent; }
+    .thread-card:hover { border-left-color: var(--primary); }
+
+    .reply-row {
+      padding: 14px 0; border-bottom: 1px solid #f0f0f0;
+      display: flex; gap: 12px;
+    }
+    .reply-row:last-child { border-bottom: none; }
+    .reply-avatar {
+      width: 36px; height: 36px; border-radius: 50%;
+      background: var(--primary); color: white; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 0.78em;
+    }
+    .reply-meta { font-size: 0.78em; color: var(--text-muted); margin-bottom: 4px; }
+    .reply-body { font-size: 0.92em; line-height: 1.55; white-space: pre-wrap; }
+
+    /* Best-answer reply gets a green left border + soft tint to draw the eye. */
+    .reply-row.best-answer {
+      background: rgba(46, 125, 50, 0.06);
+      border-left: 3px solid #2e7d32;
+      padding-left: 10px;
+      margin-left: -13px;
+      border-radius: 0 6px 6px 0;
+    }
+    .best-answer-badge {
+      display: inline-block;
+      font-size: 0.7em; font-weight: 700;
+      background: #2e7d32; color: white;
+      padding: 2px 9px; border-radius: 10px;
+      margin-left: 6px;
+    }
+    .reply-actions {
+      display: flex; gap: 12px; align-items: center;
+      margin-top: 6px; flex-wrap: wrap;
+    }
+    .like-btn {
+      background: none; border: 1px solid var(--border, #e5e7eb);
+      border-radius: 14px; padding: 3px 10px;
+      cursor: pointer; font-size: 0.8em; color: #555;
+      display: inline-flex; align-items: center; gap: 4px;
+      transition: all 0.12s;
+    }
+    .like-btn:hover:not(:disabled) { background: #f8f8f8; border-color: #c62828; color: #c62828; }
+    .like-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .like-btn.liked { background: #fce4ec; border-color: #c62828; color: #c62828; }
+    .reply-action-link {
+      background: none; border: none; cursor: pointer;
+      font-size: 0.8em; padding: 0; color: #555;
+    }
+    .reply-action-link.danger { color: #c62828; }
+    .reply-action-link:hover { text-decoration: underline; }
+
+    .attach-link {
+      display: inline-flex; align-items: center; gap: 6px;
+      margin-top: 8px; font-size: 0.85em; padding: 6px 12px;
+      background: var(--secondary-light); border-radius: 6px;
+      color: var(--primary); text-decoration: none; font-weight: 600;
+    }
+    .attach-link:hover { background: var(--secondary); }
+
+    .attach-img {
+      display: block; max-width: 280px; max-height: 280px;
+      margin-top: 8px; border-radius: 6px; border: 1px solid var(--border);
+    }
+
+    .file-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 0.85em; }
+    .file-row .clear-file {
+      background: none; border: none; color: var(--text-muted); cursor: pointer;
+      font-size: 1.2em; line-height: 1; padding: 0 4px;
+    }
+
+    .author-link { cursor: pointer; }
+    .author-link:hover { text-decoration: underline; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <!-- VIEW: list of threads -->
+      <div id="view-list">
+        <div class="flex justify-between items-center mb-3">
+          <h2 class="serif text-primary" style="font-size:1.5rem;">Discussions</h2>
+          <button class="btn-primary auto-w" onclick="openAskModal()">+ Ask a Question</button>
+        </div>
+
+        <div class="disc-toolbar">
+          <input type="text" class="form-control" id="filter-q"
+                 placeholder="Search title or text…" oninput="onSearchInput()">
+          <select class="form-control" id="filter-tag" onchange="reloadList()">
+            <option value="">All tags</option>
+          </select>
+        </div>
+
+        <div id="thread-list">
+          <div class="skel-list"><div class="skel-row"></div><div class="skel-row"></div></div>
+        </div>
+      </div>
+
+      <!-- VIEW: single thread + replies -->
+      <div id="view-thread" style="display:none;">
+        <div class="mb-3">
+          <a href="#" onclick="event.preventDefault();showList();" class="text-muted text-sm">← Back to all discussions</a>
+        </div>
+        <div id="thread-detail"></div>
+      </div>
+
+    <!-- ─── Ask Question modal ─── -->
+      <div class="modal-overlay" id="ask-modal" onclick="closeModal(event,'ask-modal')">
+  <div class="modal">
+    <div class="modal-title">Ask a Question</div>
+
+    <div class="form-group">
+      <label>Title</label>
+      <input type="text" class="form-control" id="q-title" maxlength="200" placeholder="Short, specific…">
+    </div>
+    <div class="form-group">
+      <label>Tag</label>
+      <select class="form-control" id="q-tag"></select>
+    </div>
+    <div class="form-group">
+      <label>Question</label>
+      <textarea class="form-control" id="q-body" rows="5" placeholder="Explain what you're stuck on…"></textarea>
+    </div>
+    <div class="form-group">
+      <label>Attach a photo or file (optional)</label>
+      <input type="file" class="form-control" id="q-file"
+             accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.md,.png,.jpg,.jpeg,.gif,.webp,.zip"
+             onchange="onDiscussionFilePicked('q-file','q-file-preview','q-submit')">
+      <div id="q-file-preview"></div>
+      <div class="text-xs text-muted mt-1">Max 25 MB. Images, PDF, Office docs, ZIP.</div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn-secondary" onclick="document.getElementById('ask-modal').classList.remove('open')">Cancel</button>
+      <button class="btn-primary" id="q-submit" onclick="submitQuestion()">Post Question</button>
+    </div>
+  </div>
+</div>
+    </div>
+  </main>
+</div>
+
+
+
+<div id="toast-container"></div>
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+function closeModal(e, id) { if (e.target.id === id) document.getElementById(id).classList.remove('open'); }
+
+if (!App.init('Discussions')) throw new Error('Auth failed');
+
+const me = Session.getUser();
+let _tags = [];
+let _searchTimer = null;
+
+// ─── List view ──────────────────────────────────────────────
+async function loadTags() {
+  try {
+    _tags = await API.discussions.getTags();
+    const f = document.getElementById('filter-tag');
+    const q = document.getElementById('q-tag');
+    _tags.forEach(t => {
+      const o1 = new Option(t, t); f.appendChild(o1);
+      const o2 = new Option(t, t); q.appendChild(o2);
+    });
+  } catch {}
+}
+
+function onSearchInput() {
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(reloadList, 250);
+}
+
+async function reloadList() {
+  const tag = document.getElementById('filter-tag').value;
+  const q   = document.getElementById('filter-q').value.trim();
+  const list = document.getElementById('thread-list');
+  list.innerHTML = '<div class="skel-list"><div class="skel-row"></div><div class="skel-row"></div></div>';
+  try {
+    const threads = await API.discussions.list(tag, q);
+    if (!threads.length) {
+      list.innerHTML = `<div class="empty-state card"><div class="empty-state-icon">🗣</div>
+        <div class="empty-state-title">No questions yet</div>
+        <p class="text-muted text-sm">Be the first to ask — click "+ Ask a Question".</p></div>`;
+      return;
+    }
+    list.innerHTML = threads.map(t => `
+      <div class="card mb-2 thread-card" onclick="openThread(${t.thread_id})">
+        <div class="flex justify-between items-start gap-2">
+          <div style="flex:1;min-width:0;">
+            <div class="flex gap-2 items-center mb-1" style="flex-wrap:wrap;">
+              <span class="tag-chip">${Utils.esc(t.tag)}</span>
+              ${t.is_resolved ? '<span class="resolved-badge">RESOLVED</span>' : ''}
+              ${t.attachment_url ? '<span class="text-muted text-xs">📎</span>' : ''}
+            </div>
+            <div class="fw-600 text-primary" style="font-size:1em;margin-bottom:4px;">${Utils.esc(t.title)}</div>
+            <div class="text-xs text-muted">
+              by ${Utils.esc(t.author_name)}<span class="role-tiny ${Utils.esc(t.author_role)}">${Utils.esc(t.author_role)}</span>
+              · ${Utils.timeAgo(t.created_at)}
+              · 💬 ${t.reply_count} repl${t.reply_count===1?'y':'ies'}
+            </div>
+          </div>
+        </div>
+      </div>`).join('');
+  } catch(e) {
+    list.innerHTML = '<div class="text-muted text-center" style="padding:24px;">Failed to load.</div>';
+  }
+}
+
+// ─── Thread detail ──────────────────────────────────────────
+function showList() {
+  document.getElementById('view-thread').style.display = 'none';
+  document.getElementById('view-list').style.display   = '';
+}
+
+let _currentThread = null;
+
+async function openThread(threadId) {
+  document.getElementById('view-list').style.display   = 'none';
+  document.getElementById('view-thread').style.display = '';
+  const detail = document.getElementById('thread-detail');
+  detail.innerHTML = '<div class="card"><div class="skel-text-lg" style="width:60%;"></div><div class="skel-text-md" style="width:90%;"></div><div class="skel-text-md" style="width:85%;"></div><div class="skel-text-md" style="width:40%;"></div></div>';
+  try {
+    _currentThread = await API.discussions.get(threadId);
+    renderThread(_currentThread);
+  } catch {
+    detail.innerHTML = '<div class="text-muted">Could not load this discussion.</div>';
+  }
+}
+
+function renderThread(t) {
+  const isOwner = t.author_id === me.user_id;
+  const isAdmin = me.role === 'ADMIN';
+  const isTeacher = me.role === 'TEACHER';
+  const isStaff = isAdmin || isTeacher;
+  const iReplied = t.replies.some(r => r.author_id === me.user_id);
+
+  // Delete: existing rule unchanged — owner or any staff can delete.
+  const canDelete = isOwner || isStaff;
+  // Resolve: author always, admin always, teacher only if they replied here.
+  const canResolve = isOwner || isAdmin || (isTeacher && iReplied);
+  // Best answer: only the author. Admins and teachers don't get this one.
+  const canPickBest = isOwner;
+
+  // Sort replies: best answer pinned to top, then most-liked, then chronological.
+  // Done client-side because the backend returns chronological order, and
+  // sorting here keeps the API response shape stable for other consumers.
+  const sortedReplies = [...t.replies].sort((a, b) => {
+    if (a.is_best_answer !== b.is_best_answer) return a.is_best_answer ? -1 : 1;
+    if ((b.like_count || 0) !== (a.like_count || 0)) return (b.like_count || 0) - (a.like_count || 0);
+    return new Date(a.created_at) - new Date(b.created_at);
+  });
+
+  document.getElementById('thread-detail').innerHTML = `
+    <div class="card mb-3" style="border-left:4px solid var(--primary);">
+      <div class="flex gap-2 items-center mb-2" style="flex-wrap:wrap;">
+        <span class="tag-chip">${Utils.esc(t.tag)}</span>
+        ${t.is_resolved ? '<span class="resolved-badge">RESOLVED</span>' : ''}
+      </div>
+      <h2 class="serif text-primary mb-2" style="font-size:1.3rem;">${Utils.esc(t.title)}</h2>
+      <div class="text-xs text-muted mb-3">
+        by <span class="author-link" onclick="window.location.href='profile.html?user_id=${t.author_id}'">${Utils.esc(t.author_name)}</span>
+        <span class="role-tiny ${Utils.esc(t.author_role)}">${Utils.esc(t.author_role)}</span>
+        · ${Utils.timeAgo(t.created_at)}
+      </div>
+      <div style="white-space:pre-wrap;line-height:1.6;font-size:0.95em;">${Utils.esc(t.body)}</div>
+      ${renderAttachment(t.attachment_url, t.attachment_name)}
+      <div class="flex gap-2 mt-3" style="flex-wrap:wrap;">
+        <button class="btn-secondary auto-w" onclick="toggleMute()" title="${t.is_muted ? 'You won\'t get notified about new replies' : 'Notify me about new replies'}">
+          ${t.is_muted ? '🔕 Muted' : '🔔 Mute'}
+        </button>
+        ${canResolve ? `<button class="btn-secondary auto-w" onclick="toggleResolved()">${t.is_resolved ? 'Mark Unresolved' : 'Mark Resolved'}</button>` : ''}
+        ${canDelete  ? '<button class="btn-secondary auto-w" onclick="deleteThread()" style="color:#c62828;">Delete</button>' : ''}
+      </div>
+    </div>
+
+    <h3 class="serif text-primary mb-2" style="font-size:1.05rem;">
+      ${t.replies.length} ${t.replies.length===1?'Answer':'Answers'}
+    </h3>
+
+    <div class="card" style="padding:18px;">
+      ${sortedReplies.length === 0
+        ? '<p class="text-muted text-sm text-center" style="padding:18px;">No answers yet. Be the first to help!</p>'
+        : sortedReplies.map(r => renderReply(r, canPickBest)).join('')}
+    </div>
+
+    <div class="card mt-3">
+      <h4 class="serif text-primary mb-2" style="font-size:0.95rem;">Your answer</h4>
+      <textarea class="form-control" id="reply-content" rows="3" placeholder="Type your answer… (or just attach a photo)"></textarea>
+      <div class="form-group mt-2">
+        <input type="file" class="form-control" id="reply-file"
+               accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.md,.png,.jpg,.jpeg,.gif,.webp,.zip"
+               onchange="onDiscussionFilePicked('reply-file','reply-file-preview','reply-submit')">
+        <div id="reply-file-preview"></div>
+      </div>
+      <div class="flex justify-end mt-2">
+        <button class="btn-primary auto-w" id="reply-submit" onclick="submitReply()">Post Answer</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderReply(r, canPickBest) {
+  const initials = (r.author_name||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+  const isMine = r.author_id === me.user_id;
+  const isStaff = me.role === 'ADMIN' || me.role === 'TEACHER';
+  // Self-likes are blocked server-side; reflect that here so the UI doesn't tease.
+  const likeDisabled = isMine ? 'disabled title="You can\'t like your own reply"' : '';
+  const likeClass = r.liked_by_me ? 'like-btn liked' : 'like-btn';
+  const likeIcon  = r.liked_by_me ? '♥' : '♡';
+  const count = r.like_count || 0;
+
+  return `
+    <div class="reply-row${r.is_best_answer ? ' best-answer' : ''}">
+      <div class="reply-avatar">${Utils.esc(initials)}</div>
+      <div style="flex:1;min-width:0;">
+        <div class="reply-meta">
+          <span class="author-link fw-600" style="color:#333;" onclick="window.location.href='profile.html?user_id=${r.author_id}'">${Utils.esc(r.author_name)}</span>
+          <span class="role-tiny ${Utils.esc(r.author_role)}">${Utils.esc(r.author_role)}</span>
+          · ${Utils.timeAgo(r.created_at)}
+          ${r.is_best_answer ? '<span class="best-answer-badge">✓ BEST ANSWER</span>' : ''}
+        </div>
+        ${r.content ? `<div class="reply-body">${Utils.esc(r.content)}</div>` : ''}
+        ${renderAttachment(r.attachment_url, r.attachment_name)}
+        <div class="reply-actions">
+          <button class="${likeClass}" ${likeDisabled} onclick="toggleLike(${r.reply_id})">
+            ${likeIcon} <span>${count}</span>
+          </button>
+          ${canPickBest && !r.is_best_answer
+            ? `<button class="reply-action-link" onclick="setBestAnswer(${r.reply_id})">Mark as best answer</button>` : ''}
+          ${canPickBest && r.is_best_answer
+            ? `<button class="reply-action-link" onclick="setBestAnswer(null)">Unmark best answer</button>` : ''}
+          ${(isMine || isStaff)
+            ? `<button class="reply-action-link danger" onclick="deleteReply(${r.reply_id})">Delete</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderAttachment(url, name) {
+  if (!url) return '';
+  const fname = name || url.split('/').pop() || 'Attachment';
+  const safeUrl  = Utils.esc(url);
+  const safeName = Utils.esc(fname);
+  // Show inline image preview for images; for everything else open the viewer
+  const isImg = /\.(png|jpe?g|gif|webp|svg)$/i.test(url);
+  if (isImg) {
+    const fullUrl = url.startsWith('http') ? url : ((window._ENV?.BACKEND ?? 'http://localhost:8080') + url);
+    return `<img class="attach-img" src="${fullUrl}" alt="${safeName}" style="cursor:pointer;max-width:320px;border-radius:6px;" onclick="FileViewer.open('${safeUrl}','${safeName}')">`;
+  }
+  return `<button class="attach-link" onclick="FileViewer.open('${safeUrl}','${safeName}')">📎 ${safeName}</button>`;
+}
+
+async function toggleResolved() {
+  try {
+    const updated = await API.discussions.setResolved(_currentThread.thread_id, !_currentThread.is_resolved);
+    _currentThread.is_resolved = updated.is_resolved;
+    renderThread(_currentThread);
+    Utils.toast(updated.is_resolved ? 'Marked resolved.' : 'Marked unresolved.', 'success');
+  } catch(e) { Utils.toast(e.message || 'Failed.', 'error'); }
+}
+
+/**
+ * Mute / unmute reply notifications for the current thread.
+ * Optimistic: flip the local flag and re-render right away, then ask the
+ * server. If the server rejects, we roll back and toast.
+ */
+async function toggleMute() {
+  if (!_currentThread) return;
+  const wasMuted = !!_currentThread.is_muted;
+  _currentThread.is_muted = !wasMuted;
+  renderThread(_currentThread);
+  try {
+    if (wasMuted) {
+      await API.discussions.unmute(_currentThread.thread_id);
+      Utils.toast('Unmuted — you\'ll be notified about new replies.', 'success');
+    } else {
+      await API.discussions.mute(_currentThread.thread_id);
+      Utils.toast('Muted — no more notifications for this thread.', 'success');
+    }
+  } catch (e) {
+    _currentThread.is_muted = wasMuted; // rollback
+    renderThread(_currentThread);
+    Utils.toast(e.message || 'Could not update mute setting.', 'error');
+  }
+}
+
+async function deleteThread() {
+  if (!confirm('Delete this question?')) return;
+  try {
+    await API.discussions.deleteThread(_currentThread.thread_id);
+    Utils.toast('Deleted.', 'success');
+    showList(); reloadList();
+  } catch(e) { Utils.toast(e.message || 'Failed.', 'error'); }
+}
+
+async function deleteReply(replyId) {
+  if (!confirm('Delete this answer?')) return;
+  try {
+    await API.discussions.deleteReply(replyId);
+    // refetch the thread so reply ordering and counts stay correct
+    _currentThread = await API.discussions.get(_currentThread.thread_id);
+    renderThread(_currentThread);
+  } catch(e) { Utils.toast(e.message || 'Failed.', 'error'); }
+}
+
+async function setBestAnswer(replyId) {
+  // Pass null to un-mark. Confirmation only on un-mark since the positive
+  // action is cheap to undo.
+  if (replyId === null && !confirm('Unmark this best answer?')) return;
+  try {
+    await API.discussions.setBestAnswer(_currentThread.thread_id, replyId);
+    _currentThread = await API.discussions.get(_currentThread.thread_id);
+    renderThread(_currentThread);
+    Utils.toast(replyId ? 'Marked as best answer.' : 'Best answer cleared.', 'success');
+  } catch(e) { Utils.toast(e.message || 'Failed.', 'error'); }
+}
+
+/**
+ * Toggle the current user's like on a reply. Updates state in place rather
+ * than refetching the whole thread — keeps the UI snappy and preserves
+ * scroll position.
+ */
+async function toggleLike(replyId) {
+  try {
+    const result = await API.discussions.toggleLike(replyId);
+    const reply = _currentThread.replies.find(r => r.reply_id === replyId);
+    if (reply) {
+      reply.liked_by_me = result.liked;
+      reply.like_count  = result.count;
+      renderThread(_currentThread);
+    }
+  } catch(e) { Utils.toast(e.message || 'Failed.', 'error'); }
+}
+
+/**
+ * Shared picker handler for the question and reply file inputs. Renders a
+ * preview chip with size + validity, and disables the submit button when
+ * the picked file fails the client-side check. NOTE: for the reply form,
+ * the file is optional — disabling the submit button when no file is picked
+ * would block text-only replies. We only disable when an INVALID file is
+ * picked; an empty input doesn't disable anything.
+ */
+function onDiscussionFilePicked(inputId, hostId, submitBtnId) {
+  const fileEl = document.getElementById(inputId);
+  const host   = document.getElementById(hostId);
+  const btn    = document.getElementById(submitBtnId);
+  const f = fileEl && fileEl.files && fileEl.files[0];
+  if (!f) {
+    if (host) host.innerHTML = '';
+    if (btn)  btn.disabled = false;
+    return;
+  }
+  const v = Upload.renderPreview(host, f, 'discussion');
+  if (btn) btn.disabled = !v.ok;
+  if (!v.ok) Utils.toast(v.reason, 'error');
+}
+
+async function submitReply() {
+  const btn = document.getElementById('reply-submit');
+  const contentEl = document.getElementById('reply-content');
+  const fileEl    = document.getElementById('reply-file');
+  const content = contentEl.value.trim();
+  const file = fileEl.files[0] || null;
+  if (!content && !file) {
+    Utils.toast('Type something or attach a file.', 'info');
+    return;
+  }
+  if (file) {
+    const v = Upload.validate(file, 'discussion');
+    if (!v.ok) { Utils.toast(v.reason, 'error'); return; }
+  }
+  btn.disabled = true; btn.textContent = 'Posting…';
+  const host = document.getElementById('reply-file-preview');
+  const onProgress = file ? Upload.showProgress(host, file) : null;
+  try {
+    await API.discussions.reply(_currentThread.thread_id, { content, file, onProgress });
+    _currentThread = await API.discussions.get(_currentThread.thread_id);
+    renderThread(_currentThread);
+  } catch(e) {
+    Utils.toast(e.message || 'Failed to post.', 'error');
+    btn.disabled = false; btn.textContent = 'Post Answer';
+    if (file) Upload.renderPreview(host, file, 'discussion');
+  }
+}
+
+// ─── Ask Question modal ─────────────────────────────────────
+function openAskModal() {
+  document.getElementById('q-title').value = '';
+  document.getElementById('q-body').value = '';
+  document.getElementById('q-file').value = '';
+  document.getElementById('q-tag').value = _tags[0] || '';
+  // Wipe any leftover preview from a previous open of the modal.
+  const _qPreview = document.getElementById('q-file-preview');
+  if (_qPreview) _qPreview.innerHTML = '';
+  document.getElementById('ask-modal').classList.add('open');
+  setTimeout(() => document.getElementById('q-title').focus(), 50);
+}
+
+async function submitQuestion() {
+  const title = document.getElementById('q-title').value.trim();
+  const body  = document.getElementById('q-body').value.trim();
+  const tag   = document.getElementById('q-tag').value;
+  const file  = document.getElementById('q-file').files[0] || null;
+  if (!title || !body || !tag) {
+    Utils.toast('Title, tag and question are required.', 'info');
+    return;
+  }
+  if (file) {
+    const v = Upload.validate(file, 'discussion');
+    if (!v.ok) { Utils.toast(v.reason, 'error'); return; }
+  }
+  const btn = document.getElementById('q-submit');
+  btn.disabled = true; btn.textContent = 'Posting…';
+  const host = document.getElementById('q-file-preview');
+  const onProgress = file ? Upload.showProgress(host, file) : null;
+  try {
+    const created = await API.discussions.create({ title, body, tag, file, onProgress });
+    document.getElementById('ask-modal').classList.remove('open');
+    if (host) host.innerHTML = '';
+    Utils.toast('Question posted.', 'success');
+    openThread(created.thread_id);
+  } catch(e) {
+    Utils.toast(e.message || 'Failed to post.', 'error');
+    if (file) Upload.renderPreview(host, file, 'discussion');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Post Question';
+  }
+}
+
+(async () => {
+  await loadTags();
+  await reloadList();
+
+  // Deep-link from global search: discussion.html?thread=123
+  // If the param is present and the id maps to a thread, jump straight in.
+  const tid = parseInt(new URLSearchParams(location.search).get('thread'), 10);
+  if (tid && Number.isFinite(tid)) {
+    try { await openThread(tid); } catch (_) { /* invalid id — leave on list */ }
+  }
+})();
+</script>
+</body>
+</html>

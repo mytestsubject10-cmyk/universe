@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Profile — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    /* Action buttons in the profile hero (Send Message, etc.). */
+    .profile-actions { margin-top: 14px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn-on-primary {
+      background: rgba(255,255,255,0.18);
+      color: white;
+      border: 1px solid rgba(255,255,255,0.4);
+      padding: 9px 18px;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9em;
+      transition: background 0.15s;
+    }
+    .btn-on-primary:hover { background: rgba(255,255,255,0.28); }
+    .btn-on-primary:disabled { opacity: 0.5; cursor: default; }
+
+    /* Avatar block: the circle is positioned so the camera/edit overlay
+       sits on top of it. The overlay only renders for the "own profile"
+       branch — it's appended dynamically and isn't part of the markup
+       on someone else's page. */
+    .avatar-wrap {
+      position: relative;
+      width: 100px;
+      height: 100px;
+      flex-shrink: 0;
+    }
+    .avatar-circle {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: var(--secondary);
+      color: var(--primary);
+      font-size: 2.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      border: 4px solid rgba(255,255,255,0.2);
+      overflow: hidden;
+    }
+    .avatar-circle img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .avatar-edit-btn {
+      position: absolute;
+      right: -2px;
+      bottom: -2px;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: white;
+      color: var(--primary);
+      border: 2px solid var(--primary);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1rem;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+    }
+    .avatar-edit-btn:hover { background: #f0f0f0; }
+    .avatar-edit-btn:disabled { opacity: 0.6; cursor: default; }
+    .avatar-menu {
+      position: absolute;
+      top: 110%;
+      left: 0;
+      background: white;
+      border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+      padding: 6px;
+      z-index: 10;
+      min-width: 180px;
+      display: none;
+    }
+    .avatar-menu.open { display: block; }
+    .avatar-menu button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: none;
+      border: none;
+      padding: 9px 12px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 0.9em;
+      color: #333;
+    }
+    .avatar-menu button:hover { background: #f4f1f3; }
+    .avatar-menu button.danger { color: #b3261e; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div style="background:var(--primary);padding:36px 40px;color:white;display:flex;gap:28px;align-items:center;flex-wrap:wrap;">
+          <div class="avatar-wrap" id="prof-avatar-wrap">
+            <div class="avatar-circle" id="prof-avatar">??</div>
+          </div>
+          <div style="flex:1;min-width:200px;">
+            <h1 class="serif" style="font-size:2.2rem;margin-bottom:6px;" id="prof-name">Loading…</h1>
+            <div style="opacity:0.85;font-size:1em;" id="prof-subtitle"></div>
+            <div style="opacity:0.6;font-size:0.85em;margin-top:4px;" id="prof-id"></div>
+            <div class="profile-actions" id="prof-actions"></div>
+          </div>
+        </div>
+        <div style="padding:36px 40px;">
+          <h3 class="serif text-primary mb-3">Personal Information</h3>
+          <div id="prof-info"></div>
+          <div id="prof-academic" class="mt-4" style="display:none;">
+            <h3 class="serif text-primary mb-3 mt-4">Academic Summary</h3>
+            <div class="grid grid-3" id="prof-stats"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Profile')) throw new Error('Auth failed');
+
+// Two modes:
+//   - own profile  (no ?user_id): pulled from session + role-specific endpoints,
+//                                 includes private academic stats.
+//   - other user   (?user_id=N) : pulled from the public /api/users/{id} endpoint,
+//                                 no private stats, includes "Send Message" button.
+const params = new URLSearchParams(location.search);
+const targetUserId = parseInt(params.get('user_id'), 10);
+const me = Session.getUser();
+const isOwn = !targetUserId || targetUserId === me?.user_id;
+
+function infoRow(label, value) {
+  return `<div style="display:flex;border-bottom:1px solid #eee;padding:14px 0;">
+    <div style="width:180px;color:var(--text-muted);font-weight:500;font-size:0.9em;">${label}</div>
+    <div class="fw-600" style="color:#333;">${Utils.esc(value||'—')}</div>
+  </div>`;
+}
+
+function setHeader(fullName, subtitle, idLine, imageUrl) {
+  const initials = (fullName||'?').split(' ').map(n=>n[0]).slice(0,2).join('').toUpperCase();
+  const avatar = document.getElementById('prof-avatar');
+  if (imageUrl) {
+    // onerror collapses gracefully back to initials if the file vanishes
+    // server-side (e.g. the avatars folder was wiped on a redeploy).
+    avatar.innerHTML = `<img src="${Utils.esc(Asset.url(imageUrl))}" alt=""
+        onerror="this.parentElement.textContent='${Utils.esc(initials)}'">`;
+  } else {
+    avatar.textContent = initials;
+  }
+  document.getElementById('prof-name').textContent = fullName || '';
+  document.getElementById('prof-subtitle').textContent = subtitle || '';
+  document.getElementById('prof-id').textContent = idLine || '';
+}
+
+// ─── Avatar upload UI (own profile only) ───────────────────────────────
+// Builds the camera button + dropdown menu and wires it to the new
+// /api/settings/avatar endpoints. Refreshes the local session copy so
+// the sidebar widget on every other page picks up the change.
+function mountAvatarEditor() {
+  const wrap = document.getElementById('prof-avatar-wrap');
+  if (!wrap || wrap.querySelector('.avatar-edit-btn')) return;
+
+  const btn = document.createElement('button');
+  btn.className = 'avatar-edit-btn';
+  btn.title = 'Change profile picture';
+  btn.innerHTML = '📷';
+
+  const menu = document.createElement('div');
+  menu.className = 'avatar-menu';
+  menu.innerHTML = `
+    <button type="button" data-act="upload">Upload new picture…</button>
+    <button type="button" data-act="remove" class="danger">Remove picture</button>
+  `;
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/png,image/jpeg,image/gif,image/webp';
+  fileInput.style.display = 'none';
+
+  wrap.appendChild(btn);
+  wrap.appendChild(menu);
+  wrap.appendChild(fileInput);
+
+  function refreshRemoveItemState() {
+    const me = Session.getUser();
+    menu.querySelector('[data-act="remove"]').style.display =
+      me?.profile_image_url ? 'block' : 'none';
+  }
+
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    refreshRemoveItemState();
+    menu.classList.toggle('open');
+  });
+  // Close the menu when the user clicks anywhere else.
+  document.addEventListener('click', () => menu.classList.remove('open'));
+
+  menu.addEventListener('click', e => {
+    const act = e.target?.dataset?.act;
+    if (act === 'upload') {
+      menu.classList.remove('open');
+      fileInput.click();
+    } else if (act === 'remove') {
+      menu.classList.remove('open');
+      removeAvatar();
+    }
+  });
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = ''; // allow picking the same file again later
+    if (!file) return;
+    if (!/^image\/(png|jpe?g|gif|webp)$/i.test(file.type)) {
+      Utils.toast('Please choose a PNG, JPG, GIF, or WebP image.', 'warning');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      Utils.toast('Image too large (max 5 MB).', 'warning');
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const r = await API.settings.uploadAvatar(file);
+      applyNewAvatar(r.profile_image_url);
+      Utils.toast('Profile picture updated.', 'success');
+    } catch (err) {
+      Utils.toast(err.message || 'Upload failed.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function removeAvatar() {
+    if (!confirm('Remove your profile picture?')) return;
+    btn.disabled = true;
+    try {
+      await API.settings.removeAvatar();
+      applyNewAvatar(null);
+      Utils.toast('Profile picture removed.', 'success');
+    } catch (err) {
+      Utils.toast(err.message || 'Could not remove picture.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function applyNewAvatar(url) {
+    // Update session so the sidebar on the next page render reflects it.
+    const sess = Session.get();
+    if (sess?.user) {
+      sess.user.profile_image_url = url || null;
+      Session.set(sess);
+    }
+    setHeader(me.full_name, document.getElementById('prof-subtitle').textContent,
+              document.getElementById('prof-id').textContent, url);
+  }
+}
+
+// ─── OWN profile (existing behavior, kept intact) ──────────────────────
+async function loadOwnProfile() {
+  const role = Session.getRole();
+  setHeader(me.full_name, '', '', me.profile_image_url);
+  mountAvatarEditor();
+
+  document.getElementById('prof-info').innerHTML =
+    infoRow('Full Name', me.full_name) +
+    infoRow('Email', me.email) +
+    infoRow('Role', role);
+
+  if (role === 'STUDENT') {
+    const sp = await API.student.getProfile();
+    document.getElementById('prof-subtitle').textContent = `${sp.specialty_name||''} · ${sp.section_name||''}`;
+    document.getElementById('prof-id').textContent = `Student ID: ${sp.student_id_number||''}`;
+    document.getElementById('prof-info').innerHTML +=
+      infoRow('Specialty', sp.specialty_name) +
+      infoRow('Section', sp.section_name) +
+      infoRow('Group', sp.group_name) +
+      infoRow('Enrollment Status', sp.enrollment_status);
+
+    const grades = await API.grades.getMy();
+
+    // Build a coefficient map from the student's enrolled modules so the
+    // weighted average matches grades-overview. GradeResponse doesn't carry
+    // coefficient, so we must fetch it separately (same pattern as grades-overview.html).
+    let _coefByModuleId = {};
+    try {
+      const mods = await API.modules.getMy();
+      (mods || []).forEach(m => {
+        const id = m.module_id ?? m.id;
+        const co = m.coefficient ?? m.coef ?? 1;
+        if (id != null) _coefByModuleId[id] = Number(co) || 1;
+      });
+    } catch (_) { /* fall back to coefficient=1 for all modules */ }
+    const _coefOf = g => Number(g.coefficient ?? _coefByModuleId[g.module_id] ?? 1) || 1;
+
+    const withMarks = grades.filter(g => g.final_mark !== null);
+    const avg = withMarks.length
+      ? withMarks.reduce((s,g) => s + parseFloat(g.final_mark) * _coefOf(g), 0)
+        / withMarks.reduce((s,g) => s + _coefOf(g), 0)
+      : null;
+    const passed = grades.filter(g => g.final_mark !== null && g.final_mark >= 10).length;
+
+    document.getElementById('prof-academic').style.display = 'block';
+    document.getElementById('prof-stats').innerHTML = `
+      <div style="background:var(--secondary-light);padding:20px;border-radius:8px;text-align:center;">
+        <div class="text-muted text-xs" style="text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;">Semester Avg.</div>
+        <div style="font-size:2rem;font-weight:700;color:var(--primary);font-family:var(--font-serif);">${avg !== null ? avg.toFixed(2) + '/20' : '—'}</div>
+      </div>
+      <div style="background:var(--secondary-light);padding:20px;border-radius:8px;text-align:center;">
+        <div class="text-muted text-xs" style="text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;">Modules Passed</div>
+        <div style="font-size:2rem;font-weight:700;color:#2e7d32;font-family:var(--font-serif);">${passed}</div>
+      </div>
+      <div style="background:var(--secondary-light);padding:20px;border-radius:8px;text-align:center;">
+        <div class="text-muted text-xs" style="text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;">Total Modules</div>
+        <div style="font-size:2rem;font-weight:700;color:var(--primary);font-family:var(--font-serif);">${grades.length}</div>
+      </div>`;
+  } else if (role === 'TEACHER') {
+    document.getElementById('prof-subtitle').textContent = 'Faculty Member';
+    try {
+      const tp = await API.teacher.getProfile();
+      if (tp?.department) {
+        document.getElementById('prof-id').textContent = `Department: ${tp.department}`;
+        document.getElementById('prof-info').innerHTML +=
+          infoRow('Department', tp.department) +
+          infoRow('Academic Rank', tp.academic_rank) +
+          infoRow('Office', tp.office_location) +
+          infoRow('Office Number', tp.office_number);
+      }
+    } catch {}
+  } else {
+    document.getElementById('prof-subtitle').textContent = 'Administrator';
+  }
+}
+
+// ─── OTHER user's public profile ───────────────────────────────────────
+async function loadOtherProfile() {
+  let u;
+  try {
+    u = await API.users.getProfile(targetUserId);
+  } catch (e) {
+    Utils.toast('User not found.', 'error');
+    setHeader('Not found', '', '', null);
+    document.getElementById('prof-info').innerHTML = '<p class="text-muted">This user could not be loaded.</p>';
+    return;
+  }
+
+  // Build the role-aware subtitle / ID line.
+  let subtitle = '', idLine = '';
+  const lines = [
+    infoRow('Full Name', u.full_name),
+    infoRow('Username', u.username),
+    infoRow('Email', u.email),
+    infoRow('Role', u.role),
+  ];
+
+  if (u.role === 'STUDENT' && u.student) {
+    const s = u.student;
+    subtitle = [s.specialty_name, s.section_name].filter(Boolean).join(' · ');
+    if (s.academic_year) idLine = `Academic Year: ${s.academic_year}`;
+    if (s.specialty_name) lines.push(infoRow('Specialty', s.specialty_name));
+    if (s.section_name)   lines.push(infoRow('Section', s.section_name));
+    if (s.group_name)     lines.push(infoRow('Group', s.group_name));
+    if (s.is_delegate)    lines.push(infoRow('Role on Section', 'Delegate'));
+  } else if (u.role === 'TEACHER' && u.teacher) {
+    const t = u.teacher;
+    subtitle = t.department || 'Faculty Member';
+    if (t.academic_rank) idLine = `Rank: ${t.academic_rank}`;
+    if (t.department)      lines.push(infoRow('Department', t.department));
+    if (t.academic_rank)   lines.push(infoRow('Academic Rank', t.academic_rank));
+    if (t.office_location) lines.push(infoRow('Office', t.office_location));
+    if (t.office_number)   lines.push(infoRow('Office Number', t.office_number));
+    if (t.research_area)   lines.push(infoRow('Research Area', t.research_area));
+    if (t.personal_website)lines.push(infoRow('Website', t.personal_website));
+    if (t.bio_extended)    lines.push(infoRow('Bio', t.bio_extended));
+  } else if (u.role === 'ADMIN') {
+    subtitle = 'Administrator';
+  } else if (u.role === 'DEVELOPER') {
+    subtitle = 'Developer';
+  }
+
+  setHeader(u.full_name, subtitle, idLine, u.profile_image_url);
+  document.getElementById('prof-info').innerHTML = lines.join('');
+
+  // Academic stats are private — never shown for OTHER users, even your friends.
+  document.getElementById('prof-academic').style.display = 'none';
+
+  // "Send Message" button — disabled if you're somehow looking at your own
+  // profile via the ?user_id route (shouldn't happen given the isOwn branch
+  // above, but guards against an edge case).
+  if (u.user_id !== me?.user_id) {
+    document.getElementById('prof-actions').innerHTML = `
+      <button class="btn-on-primary" id="dm-btn" onclick="startDMWithUser(${u.user_id})">
+        💬 Send Message
+      </button>`;
+  }
+}
+
+// Open or reuse a DM with this user, then jump to messages.html with the
+// channel pre-selected via ?channel=N.
+async function startDMWithUser(userId) {
+  const btn = document.getElementById('dm-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening…'; }
+  try {
+    const r = await API.messages.createChannel(userId);
+    if (r && r.channel_id) {
+      window.location.href = `messages.html?channel=${r.channel_id}`;
+    } else {
+      window.location.href = 'messages.html';
+    }
+  } catch (e) {
+    Utils.toast('Couldn\'t open conversation.', 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '💬 Send Message'; }
+  }
+}
+
+(isOwn ? loadOwnProfile() : loadOtherProfile())
+  .catch(e => { console.error(e); Utils.toast('Failed to load profile.','error'); });
+</script>
+</body>
+</html>

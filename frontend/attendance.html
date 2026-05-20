@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attendance — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .legend { font-size: 0.78em; color: var(--text-muted); margin-top: 6px; }
+    .legend b { color: #555; }
+    .pill {
+      display: inline-block; padding: 2px 8px; border-radius: 10px;
+      font-size: 0.75em; font-weight: 600;
+    }
+    .pill-present  { background: #e8f5e9; color: #2e7d32; }
+    .pill-unmarked { background: #fff3e0; color: #e65100; }
+    .pill-absent   { background: #ffebee; color: #c62828; }
+    .pill-late     { background: #fffde7; color: #f9a825; }
+    .pill-excused  { background: #ede7f6; color: #5e35b2; }
+
+    /* "Absences X / 3" visualizer */
+    .dots { display: inline-flex; gap: 4px; vertical-align: middle; margin-left: 8px; }
+    .dot  {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #e0e0e0; border: 1px solid #c8c8c8;
+    }
+    .dot.filled { background: #c62828; border-color: #c62828; }
+
+    /* Inline alert inside the QR scan modal — used to surface the
+       server's friendly error (especially the "expired N minutes ago"
+       case). Stays put until the next scan attempt or modal close. */
+    .qr-alert {
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 0.88em;
+      line-height: 1.45;
+      margin-bottom: 14px;
+      border: 1px solid transparent;
+    }
+    .qr-alert-expired {
+      background: #fff3e0;
+      color: #6f3d00;
+      border-color: #ffd9a8;
+    }
+    .qr-alert-error {
+      background: #ffebee;
+      color: #861a23;
+      border-color: #ffb1b8;
+    }
+    .qr-alert-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .qr-alert-meta {
+      margin-top: 6px;
+      font-size: 0.82em;
+      opacity: 0.78;
+    }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="grid grid-3 mb-4" id="att-stats">
+        <div class="card stat-card text-center skeleton" style="height:100px;"></div>
+        <div class="card stat-card text-center skeleton" style="height:100px;"></div>
+        <div class="card stat-card text-center skeleton" style="height:100px;"></div>
+      </div>
+      <div class="card mb-3">
+        <div class="card-title flex justify-between items-center" style="flex-wrap:wrap;gap:8px;">
+          <span>Module Attendance</span>
+          <div class="flex gap-2" style="flex-wrap:wrap;">
+            <button class="btn-outline sm" onclick="exportAttendancePDF()">⬇ Export (PDF)</button>
+            <button class="btn-primary sm" onclick="openQRScanner()">📷 Scan QR Code</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module</th>
+                <th>Present</th>
+                <th>Auto-Present <span title="Sessions where the teacher didn't run a QR — counted as present">ⓘ</span></th>
+                <th>Excused</th>
+                <th>Absences (max 3)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="att-tbody">
+              <tr class="skel-table-row"><td colspan="6"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="6"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="6"><span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="legend">
+          <b>Threshold:</b> 3 absences per module triggers a warning.
+          <b>Auto-Present</b> means the teacher didn't open a QR session, so attendance was credited automatically — administration is informed.
+          A late mark or recovered session by your teacher cancels a previous absence.
+        </div>
+      </div>
+
+      <!-- QR Scanner Modal -->
+      <div class="modal-overlay" id="qr-modal" onclick="closeQRModal(event)">
+        <div class="modal">
+          <div class="modal-title">📷 Scan QR Code</div>
+          <p class="text-muted text-sm mb-3">Enter the QR token shown by your teacher to mark your attendance.</p>
+
+          <!-- Inline alert: shown only after a failed scan. Carries the
+               server's structured message (e.g. "expired 4 minutes ago"). -->
+          <div id="qr-alert" class="qr-alert" style="display:none;"></div>
+
+          <div class="form-group">
+            <label>QR Token</label>
+            <input type="text" class="form-control" id="qr-token-input" placeholder="e.g. abcd-1234-…" style="font-family:monospace;letter-spacing:1px;"
+                   oninput="document.getElementById('qr-alert').style.display='none';">
+          </div>
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="closeQRModal()">Cancel</button>
+            <button class="btn-primary auto-w" onclick="submitQR()">Mark Present</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Attendance Overview')) throw new Error('Auth failed');
+
+function dots(absent, limit) {
+  const filled = Math.min(absent, limit);
+  let html = '<span class="dots">';
+  for (let i = 0; i < limit; i++) {
+    html += `<span class="dot${i < filled ? ' filled' : ''}"></span>`;
+  }
+  html += '</span>';
+  return html;
+}
+
+async function loadAttendance() {
+  const data = await API.attendance.getMy();
+  window._attData = data;
+
+  const totalPresent  = data.reduce((s,a) => s + a.present + a.unmarked_present + a.late, 0);
+  const totalSessions = data.reduce((s,a) => s + a.total_sessions, 0);
+  const totalAbsent   = data.reduce((s,a) => s + a.absent, 0);
+  const warnings      = data.filter(a => a.status === 'WARNING').length;
+
+  document.getElementById('att-stats').innerHTML = `
+    <div class="card text-center">
+      <div class="stat-value">${totalPresent}/${totalSessions}</div>
+      <div class="stat-label">Sessions Attended</div>
+    </div>
+    <div class="card text-center">
+      <div class="stat-value" style="color:${totalAbsent>0?'#c62828':'#2e7d32'};">${totalAbsent}</div>
+      <div class="stat-label">Total Absences</div>
+    </div>
+    <div class="card text-center">
+      <div class="stat-value" style="color:${warnings>0?'#c62828':'#2e7d32'};">${warnings}</div>
+      <div class="stat-label">Module${warnings!==1?'s':''} at Risk</div>
+    </div>`;
+
+  if (!data.length) {
+    document.getElementById('att-tbody').innerHTML =
+      '<tr><td colspan="6" class="text-center text-muted" style="padding:32px;">No attendance records yet.</td></tr>';
+    return;
+  }
+
+  document.getElementById('att-tbody').innerHTML = data.map(a => {
+    const limit = a.absence_limit || 3;
+    const isWarn = a.status === 'WARNING';
+    return `<tr>
+      <td class="fw-600 text-primary">${Utils.esc(a.module_name)}</td>
+      <td><span class="pill pill-present">${a.present}</span></td>
+      <td>${a.unmarked_present > 0 ? `<span class="pill pill-unmarked">${a.unmarked_present}</span>` : a.unmarked_present}</td>
+      <td>${a.excused}</td>
+      <td>
+        <span class="fw-600" style="color:${isWarn?'#c62828':'#333'};">${a.absent} / ${limit}</span>
+        ${dots(a.absent, limit)}
+      </td>
+      <td><span class="badge ${isWarn?'badge-danger':'badge-success'}">${isWarn ? '⚠ Threshold reached' : '✓ OK'}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+function openQRScanner() {
+  document.getElementById('qr-modal').classList.add('open');
+}
+function closeQRModal(e) {
+  if (!e || e.target === document.getElementById('qr-modal')) {
+    document.getElementById('qr-modal').classList.remove('open');
+    // Reset for the next time the modal opens.
+    const alertBox = document.getElementById('qr-alert');
+    if (alertBox) { alertBox.style.display = 'none'; alertBox.innerHTML = ''; }
+  }
+}
+
+/**
+ * Build the inline-modal alert. Reads the server's structured error body
+ * (see GlobalExceptionHandler) and produces a friendly, specific message.
+ * Falls back gracefully when fields are missing.
+ */
+function showQRAlert(err) {
+  const box = document.getElementById('qr-alert');
+  const code = err.code || (err.body && err.body.code) || null;
+
+  if (code === 'QR_EXPIRED') {
+    // Server already supplies a polished `error` line (e.g. "This QR
+    // expired 4 minutes ago. Ask your teacher to refresh it.") — we just
+    // present it nicely and add a localised timestamp underneath.
+    const expiredAt = err.body && err.body.expired_at;
+    const stamp = expiredAt
+      ? new Date(expiredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : null;
+
+    box.className = 'qr-alert qr-alert-expired';
+    box.innerHTML = `
+      <div class="qr-alert-title">⏱ QR code expired</div>
+      <div>${Utils.esc(err.message || 'This QR has already expired.')}</div>
+      ${stamp ? `<div class="qr-alert-meta">Expired at ${Utils.esc(stamp)}</div>` : ''}
+    `;
+  } else if (code === 'QR_INVALID') {
+    box.className = 'qr-alert qr-alert-error';
+    box.innerHTML = `
+      <div class="qr-alert-title">Token not recognised</div>
+      <div>${Utils.esc(err.message || 'This QR token isn\'t recognised.')}</div>
+    `;
+  } else if (err.status === 403) {
+    // Enrollment / wrong group — keep the server's exact wording.
+    box.className = 'qr-alert qr-alert-error';
+    box.innerHTML = `
+      <div class="qr-alert-title">Can't mark you present</div>
+      <div>${Utils.esc(err.message || 'You\'re not allowed to scan this QR.')}</div>
+    `;
+  } else {
+    box.className = 'qr-alert qr-alert-error';
+    box.innerHTML = `
+      <div class="qr-alert-title">Couldn't record attendance</div>
+      <div>${Utils.esc(err.message || 'Something went wrong. Please try again.')}</div>
+    `;
+  }
+  box.style.display = 'block';
+}
+
+async function submitQR() {
+  const token = document.getElementById('qr-token-input').value.trim();
+  const alertBox = document.getElementById('qr-alert');
+  alertBox.style.display = 'none';
+
+  if (!token) { Utils.toast('Please enter the QR token.','warning'); return; }
+  try {
+    await API.attendance.scanQR(token);
+    document.getElementById('qr-modal').classList.remove('open');
+    alertBox.innerHTML = '';
+    Utils.toast('Attendance recorded successfully!','success');
+    loadAttendance();
+  } catch(e) {
+    // Show the rich alert in the modal AND keep a discreet toast as a fallback
+    // so the user always gets some feedback even if they've scrolled past the modal.
+    showQRAlert(e);
+  }
+}
+loadAttendance().catch(() => Utils.toast('Failed to load attendance.','error'));
+// ─── List absent sessions, with "Justify" buttons ───────────
+async function loadAbsentList() {
+  const host = document.createElement('div');
+  host.className = 'card mt-3';
+  host.id = 'absent-list-card';
+  host.innerHTML = `
+    <div class="card-title">My Absent Sessions</div>
+    <div id="absent-list-body"><div class="skel-text-md" style="width:70%;"></div><div class="skel-text-md" style="width:55%;"></div></div>
+  `;
+  document.querySelector('.page-body').appendChild(host);
+
+  try {
+    const summary = await API.attendance.getMy();   // [{module..., sessions:[...]}]
+    // Flatten every module's sessions, keep only ABSENT or PENDING_REVIEW.
+    const rows = [];
+    (summary || []).forEach(m => {
+      (m.sessions || []).forEach(s => {
+        if (s.status === 'ABSENT' || s.status === 'PENDING_REVIEW') {
+          rows.push({ ...s, module_name: m.module_name });
+        }
+      });
+    });
+    rows.sort((a, b) => new Date(b.start_time) - new Date(a.start_time));
+
+    if (!rows.length) {
+      document.getElementById('absent-list-body').innerHTML =
+        '<div style="color:#2e7d32;">✓ No absences to justify.</div>';
+      return;
+    }
+
+    document.getElementById('absent-list-body').innerHTML = rows.map(r => `
+      <div style="display:flex;justify-content:space-between;align-items:center;
+                  padding:12px 0;border-bottom:1px solid #eee;flex-wrap:wrap;gap:10px;">
+        <div>
+          <div class="fw-600">${Utils.esc(r.module_name || 'Session')}</div>
+          <div class="text-muted text-sm">
+            ${new Date(r.start_time).toLocaleString()}
+            ${r.status === 'PENDING_REVIEW'
+              ? '<span style="margin-left:8px;color:#ef6c00;">· Pending review</span>'
+              : ''}
+          </div>
+        </div>
+        ${r.status === 'ABSENT'
+          ? `<button class="btn-primary auto-w" onclick="openJustify(${r.attendance_id})">Justify</button>`
+          : ''}
+      </div>
+    `).join('');
+  } catch (e) {
+    document.getElementById('absent-list-body').textContent =
+      'Could not load absences: ' + e.message;
+  }
+}
+
+function openJustify(attendanceId) {
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.innerHTML = `
+    <div class="card" style="max-width:480px;width:100%;">
+      <div class="card-title">Justify Absence</div>
+      <div class="form-group">
+        <label>Reason</label>
+        <textarea id="just-reason" class="form-control" rows="4"
+          placeholder="e.g. Medical appointment — see attached certificate"></textarea>
+      </div>
+      <div class="form-group">
+        <label>Supporting document</label>
+        <input type="file" id="just-file" class="form-control"
+               accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+               onchange="onJustifyFilePicked()">
+        <div id="just-file-preview"></div>
+        <div class="text-xs text-muted mt-1">PDF or image, max 10 MB.</div>
+      </div>
+      <div class="flex gap-2 mt-3">
+        <button class="btn-outline" onclick="this.closest('div[style*=fixed]').remove()">Cancel</button>
+        <button class="btn-primary" onclick="submitJustify(${attendanceId})">Submit</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+function onJustifyFilePicked() {
+  const fileEl = document.getElementById('just-file');
+  const host   = document.getElementById('just-file-preview');
+  const f = fileEl && fileEl.files && fileEl.files[0];
+  if (!f) { if (host) host.innerHTML = ''; return; }
+  const v = Upload.renderPreview(host, f, 'justification');
+  if (!v.ok) Utils.toast(v.reason, 'error');
+}
+
+async function submitJustify(attendanceId) {
+  const reason = document.getElementById('just-reason').value.trim();
+  const file   = document.getElementById('just-file').files[0];
+  if (!reason)  return Utils.toast('Please write a reason.', 'error');
+  if (!file)    return Utils.toast('Please attach a document.', 'error');
+  const v = Upload.validate(file, 'justification');
+  if (!v.ok)   return Utils.toast(v.reason, 'error');
+
+  // Swap the preview chip for a progress bar in-place.
+  const host = document.getElementById('just-file-preview');
+  const onProgress = Upload.showProgress(host, file);
+  try {
+    await API.justifications.submit(attendanceId, reason, file, onProgress);
+    Utils.toast('Submitted for review.', 'success');
+    document.querySelector('div[style*=fixed]').remove();
+    loadAbsentList();
+  } catch (e) {
+    Utils.toast(e.message || 'Submission failed.', 'error');
+    Upload.renderPreview(host, file, 'justification');
+  }
+}
+
+loadAbsentList();
+
+// ─── PDF: Attendance Report ────────────────────────────────────
+function exportAttendancePDF() {
+  const data = window._attData || [];
+  if (!data.length) {
+    Utils.toast('No attendance data to export.', 'warning');
+    return;
+  }
+  if (typeof window.jspdf === 'undefined') {
+    Utils.toast('Loading PDF library…', 'info');
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.onload = _buildAttendancePDF;
+    document.head.appendChild(s);
+  } else {
+    _buildAttendancePDF();
+  }
+}
+
+function _buildAttendancePDF() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const session = Session.get();
+  const u       = session?.user || {};
+  const name    = u.full_name || u.username || 'Student';
+  const data    = window._attData || [];
+
+  // Header
+  doc.setFillColor(118, 28, 57);
+  doc.rect(0, 0, 210, 28, 'F');
+  doc.setTextColor(255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.text('UniVerse', 14, 13);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(11);
+  doc.text('Attendance Report', 14, 21);
+
+  // Student
+  doc.setTextColor(20);
+  doc.setFontSize(11);
+  let y = 40;
+  doc.setFont('helvetica', 'bold'); doc.text('Student:', 14, y);
+  doc.setFont('helvetica', 'normal'); doc.text(String(name), 35, y);
+  y += 6;
+  doc.setFont('helvetica', 'bold'); doc.text('Issued:', 14, y);
+  doc.setFont('helvetica', 'normal'); doc.text(new Date().toLocaleDateString(), 35, y);
+  y += 10;
+
+  // Summary stats
+  const totalPresent  = data.reduce((s,a) => s + a.present + a.unmarked_present + a.late, 0);
+  const totalSessions = data.reduce((s,a) => s + a.total_sessions, 0);
+  const totalAbsent   = data.reduce((s,a) => s + a.absent, 0);
+  doc.setFontSize(10);
+  doc.text(`Total sessions: ${totalSessions}    Attended: ${totalPresent}    Absent: ${totalAbsent}`, 14, y);
+  y += 10;
+
+  // Table header
+  doc.setFillColor(243, 244, 246);
+  doc.rect(14, y - 4, 182, 8, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.text('Module',    16, y + 1);
+  doc.text('Present',   100, y + 1);
+  doc.text('Excused',   125, y + 1);
+  doc.text('Absent',    150, y + 1);
+  doc.text('Status',    170, y + 1);
+  y += 8;
+
+  doc.setFont('helvetica', 'normal');
+  data.forEach(a => {
+    if (y > 280) { doc.addPage(); y = 20; }
+    const limit  = a.absence_limit || 3;
+    const status = a.status === 'WARNING' ? 'AT RISK' : 'OK';
+    doc.text(String(a.module_name || '').slice(0, 50), 16, y + 1);
+    doc.text(String(a.present + a.unmarked_present),    100, y + 1);
+    doc.text(String(a.excused),                         125, y + 1);
+    doc.text(`${a.absent} / ${limit}`,                  150, y + 1);
+    doc.text(status,                                    170, y + 1);
+    y += 6;
+  });
+
+  // Footer
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(8);
+  doc.setTextColor(120);
+  doc.text(
+    'Threshold: 3 absences per module triggers a warning. Auto-Present counts toward attendance.',
+    14, 290
+  );
+
+  const fname = `attendance-${(u.username || 'student')}-${Date.now()}.pdf`;
+  doc.save(fname);
+  API.exports.log('attendance_report', 'pdf').catch(() => {});
+  Utils.toast('Attendance report downloaded.', 'success');
+}
+</script>
+</body>
+</html>

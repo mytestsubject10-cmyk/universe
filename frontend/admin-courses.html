@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Course Management — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    /* ── Curriculum badges ───────────────────────────── */
+    .curr-badges { display:flex; flex-wrap:wrap; gap:4px; max-width:340px; }
+    .curr-badge {
+      display:inline-flex; align-items:center; gap:6px;
+      padding:2px 8px; font-size:0.74em; border-radius:999px;
+      background:#fef3c7; color:#92400e; line-height:1.5;
+      white-space:nowrap;
+    }
+    .curr-badge .x {
+      cursor:pointer; font-weight:700; opacity:0.55; padding:0 2px; line-height:1;
+    }
+    .curr-badge .x:hover { opacity:1; color:#b91c1c; }
+    .curr-empty { color:#9ca3af; font-size:0.78em; font-style:italic; }
+
+    /* ── Teacher tags ────────────────────────────────── */
+    .teacher-badge {
+      display:inline-flex; align-items:center; gap:6px;
+      padding:3px 10px; font-size:0.76em; border-radius:999px;
+      background:#e0f2fe; color:#0369a1; line-height:1.5;
+      white-space:nowrap; margin:2px;
+    }
+    .teacher-badge .sess { font-weight:700; opacity:0.65; font-size:0.85em; }
+    .teacher-badge .x {
+      cursor:pointer; font-weight:700; opacity:0.5; padding:0 2px; line-height:1;
+    }
+    .teacher-badge .x:hover { opacity:1; color:#b91c1c; }
+
+    /* ── Add-row inside modals ───────────────────────── */
+    .add-row { display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; }
+    .add-row .form-group { flex:1; min-width:120px; margin-bottom:0; }
+
+    /* ── Modal section divider ───────────────────────── */
+    .modal-section {
+      border-top:1px solid #eee; padding-top:14px; margin-top:12px;
+    }
+    .modal-section-title {
+      font-weight:600; font-size:0.86em; color:#374151; margin-bottom:4px;
+    }
+    .modal-section-sub {
+      font-size:0.76em; color:#9ca3af; margin-top:-2px; margin-bottom:10px;
+    }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+
+      <!-- ── Top bar ──────────────────────────────── -->
+      <div class="flex justify-between items-center mb-3" style="gap:8px;flex-wrap:wrap;">
+        <div class="flex gap-2" style="flex-wrap:wrap;">
+          <input type="text" class="form-control" id="course-search"
+            placeholder="Search modules…" style="max-width:240px;"
+            oninput="filterModules()">
+          <select class="form-control" style="max-width:180px;background:white;"
+            id="specialty-filter" onchange="filterModules()">
+            <option value="">All Specialties</option>
+          </select>
+          <select class="form-control" style="max-width:140px;background:white;"
+            id="year-filter" onchange="filterModules()"
+            title="Filter by the formation year the module belongs to">
+            <option value="">All Years</option>
+            <option value="1">Year 1</option>
+            <option value="2">Year 2</option>
+            <option value="3">Year 3</option>
+            <option value="4">Year 4</option>
+            <option value="5">Year 5</option>
+          </select>
+          <select class="form-control" style="max-width:150px;background:white;"
+            id="semester-filter" onchange="filterModules()"
+            title="Filter by the semester the module is taught in">
+            <option value="">All Semesters</option>
+            <option value="1">Semester 1 (S1)</option>
+            <option value="2">Semester 2 (S2)</option>
+          </select>
+        </div>
+        <button class="btn-primary auto-w" onclick="openModuleModal()">+ Add Module</button>
+      </div>
+
+      <!-- ── Table ────────────────────────────────── -->
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module</th>
+                <th>Code</th>
+                <th>Coefficient</th>
+                <th>Curriculum</th>
+                <th>Resources</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="modules-tbody">
+              <tr class="skel-table-row"><td colspan="6"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="6"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="6"><span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════
+           Add / Edit Module Modal
+           ─ curriculum section always visible (even on
+             create — queued entries saved after first save)
+           ─ teacher assignment section (edit only)
+      ═══════════════════════════════════════════════ -->
+      <div class="modal-overlay" id="module-modal"
+           onclick="if(event.target.id==='module-modal')closeModuleModal()">
+        <div class="modal" style="max-width:640px;">
+          <div class="modal-title" id="module-modal-title">Add Module</div>
+
+          <!-- Basic fields -->
+          <div class="grid grid-2">
+            <div class="form-group">
+              <label>Module Name *</label>
+              <input type="text" class="form-control" id="m-name" placeholder="Advanced Algorithms">
+            </div>
+            <div class="form-group">
+              <label>Code</label>
+              <input type="text" class="form-control" id="m-code" placeholder="CS301">
+            </div>
+            <div class="form-group">
+              <label>Coefficient</label>
+              <select class="form-control" id="m-coef">
+                <option value="1">1</option><option value="2">2</option>
+                <option value="3" selected>3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>ECTS Credits</label>
+              <input type="number" class="form-control" id="m-credits" min="0" max="30" value="3">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Description</label>
+            <textarea class="form-control" id="m-desc" rows="2" style="border-radius:12px;"
+              placeholder="Brief module description…"></textarea>
+          </div>
+
+          <!-- ── Curriculum mappings ─────────────────────── -->
+          <div class="modal-section">
+            <div class="modal-section-title">📚 Curriculum mappings</div>
+            <div class="modal-section-sub">
+              Which specialty + semester offers this module.
+              <span id="curr-note-new" style="color:#f59e0b;">
+                Save the module first — then you can add mappings here.
+              </span>
+            </div>
+
+            <div id="curr-list" class="mb-2"></div>
+
+            <div class="add-row mb-2" id="curr-add-row">
+              <div class="form-group">
+                <label class="text-xs">Specialty</label>
+                <select class="form-control" id="curr-specialty"></select>
+              </div>
+              <div class="form-group" style="max-width:130px;">
+                <label class="text-xs">Formation Year</label>
+                <select class="form-control" id="curr-study-year">
+                  <option value="1">Year 1</option>
+                  <option value="2">Year 2</option>
+                  <option value="3">Year 3</option>
+                  <option value="4">Year 4</option>
+                  <option value="5">Year 5</option>
+                </select>
+              </div>
+              <div class="form-group" style="max-width:110px;">
+                <label class="text-xs">Semester</label>
+                <select class="form-control" id="curr-semester">
+                  <option value="1">S1</option>
+                  <option value="2">S2</option>
+                </select>
+              </div>
+              <button class="btn-outline primary sm" id="curr-add-btn" onclick="addCurriculumEntry()">+ Add</button>
+            </div>
+          </div>
+
+          <!-- ── Teacher assignments (edit only) ────────── -->
+          <div class="modal-section" id="teacher-section" style="display:none;">
+            <div class="modal-section-title">👨‍🏫 Assigned Teachers</div>
+            <div class="modal-section-sub">
+              Who teaches this module and for which session type (CM / TD / TP).
+            </div>
+
+            <div id="teacher-list" class="mb-2"></div>
+
+            <div class="add-row mb-1">
+              <div class="form-group">
+                <label class="text-xs">Teacher</label>
+                <select class="form-control" id="mt-teacher"></select>
+              </div>
+              <div class="form-group" style="max-width:120px;">
+                <label class="text-xs">Session type</label>
+                <select class="form-control" id="mt-session">
+                  <option value="CM">CM (Lecture)</option>
+                  <option value="TD">TD (Tutorial)</option>
+                  <option value="TP">TP (Lab)</option>
+                </select>
+              </div>
+              <button class="btn-outline primary sm" onclick="addTeacherEntry()">+ Assign</button>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="closeModuleModal()">Cancel</button>
+            <button class="btn-primary auto-w" id="save-module-btn" onclick="saveModule()">Save Module</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════
+           Assign Students Modal
+           Replaces the old "Bulk Enroll" paste-IDs dialog.
+           Admin picks specialty → backend auto-enrolls all
+           ACTIVE students in sections of that specialty.
+      ═══════════════════════════════════════════════ -->
+      <div class="modal-overlay" id="assign-modal"
+           onclick="if(event.target.id==='assign-modal')closeAssignModal()">
+        <div class="modal" style="max-width:480px;">
+          <div class="modal-title">Assign Students to Module</div>
+          <div class="text-sm text-muted mb-3">
+            Module: <b id="assign-module-name">—</b>
+          </div>
+
+          <div class="form-group">
+            <label>Specialty (department)</label>
+            <select class="form-control" id="assign-specialty"></select>
+          </div>
+          <div class="form-group">
+            <label>Formation Year <span class="text-muted text-xs">(year within the degree)</span></label>
+            <select class="form-control" id="assign-study-year">
+              <option value="">All years</option>
+              <option value="1">1st Year</option>
+              <option value="2">2nd Year</option>
+              <option value="3">3rd Year</option>
+              <option value="4">4th Year</option>
+              <option value="5">5th Year</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Semester</label>
+            <select class="form-control" id="assign-semester">
+              <option value="">Both semesters</option>
+              <option value="1">Semester 1 (S1)</option>
+              <option value="2">Semester 2 (S2)</option>
+            </select>
+          </div>
+
+          <div class="text-xs text-muted mb-3" style="background:#f8fafc;padding:10px;border-radius:8px;">
+            All <b>ACTIVE</b> students in the selected specialty will be enrolled automatically.
+            Filter by <b>Formation Year</b> (e.g. 1st year students) and/or <b>Semester</b> to narrow
+            the scope. Already-enrolled students are skipped.
+          </div>
+
+          <div id="assign-result" style="display:none;margin-top:10px;"></div>
+
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="closeAssignModal()">Close</button>
+            <button class="btn-primary" id="assign-btn" onclick="runAssign()">Enroll Students</button>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /page-body -->
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Course Management', 'ADMIN')) throw new Error('Auth failed');
+
+let _all         = [];   // current module list
+let _editId      = null; // null → creating, number → editing
+let _specialties = [];   // for dropdowns
+let _teachers    = [];   // teacher list for assignment
+
+// ══════════════════════════════════════════════════════
+//  LOAD & RENDER
+// ══════════════════════════════════════════════════════
+
+async function load() {
+  document.getElementById('modules-tbody').innerHTML =
+    '<tr class="skel-table-row"><td colspan="6"><span></span></td></tr>'.repeat(3);
+  try {
+    const [modules, specialties, users] = await Promise.all([
+      API.admin.getModules(),
+      API.admin.getSpecialties(),
+      API.admin.getUsers('TEACHER', '')
+    ]);
+
+    _all         = modules || [];
+    _specialties = specialties || [];
+    _teachers    = (users || []).filter(u => u.role === 'TEACHER');
+
+    // Top specialty filter
+    const spSel = document.getElementById('specialty-filter');
+    [...spSel.querySelectorAll('option:not([value=""])')].forEach(o => o.remove());
+    _specialties.forEach(s => {
+      const o = document.createElement('option');
+      o.value = String(s.specialty_id);
+      o.textContent = s.name;
+      spSel.appendChild(o);
+    });
+
+    filterModules();
+  } catch (e) {
+    document.getElementById('modules-tbody').innerHTML =
+      '<tr><td colspan="6" class="text-center text-muted" style="padding:32px;">Failed to load modules. Is the backend running?</td></tr>';
+    Utils.toast('Failed to load modules: ' + e.message, 'error');
+  }
+}
+
+function filterModules() {
+  // Read every filter input directly — no positional `q` arg any more so that
+  // every <select onchange="filterModules()"> works without juggling args.
+  const q2     = (document.getElementById('course-search').value  || '').toLowerCase();
+  const sp     = document.getElementById('specialty-filter').value;
+  const yr     = document.getElementById('year-filter').value;
+  const sem    = document.getElementById('semester-filter').value;
+
+  const filtered = _all.filter(m => {
+    const matchQ = !q2
+      || (m.name || '').toLowerCase().includes(q2)
+      || (m.code || '').toLowerCase().includes(q2);
+
+    // A module passes the curriculum filters if it has at least one curriculum
+    // mapping that matches every active filter (specialty AND year AND semester).
+    // A module with no curriculum mappings only passes when no curriculum
+    // filter is set — otherwise there's nothing for it to match.
+    const curr = m.curriculum || [];
+    const hasCurriculumFilter = sp || yr || sem;
+    const matchCurr = !hasCurriculumFilter || curr.some(c =>
+         (!sp  || String(c.specialty_id) === sp)
+      && (!yr  || String(c.study_year)   === yr)
+      && (!sem || String(c.semester)     === sem)
+    );
+
+    return matchQ && matchCurr;
+  });
+  render(filtered);
+}
+
+function render(modules) {
+  if (!modules.length) {
+    document.getElementById('modules-tbody').innerHTML =
+      '<tr><td colspan="6" class="text-center text-muted" style="padding:32px;">No modules found.</td></tr>';
+    return;
+  }
+  document.getElementById('modules-tbody').innerHTML = modules.map(m => `
+    <tr>
+      <td>
+        <div class="fw-600 text-primary">${Utils.esc(m.name)}</div>
+        <div class="text-muted text-xs">${Utils.esc(m.description||'')}</div>
+      </td>
+      <td><code style="font-size:0.82em;">${Utils.esc(m.code||'—')}</code></td>
+      <td class="text-center"><span class="badge badge-primary">${m.coefficient||1}</span></td>
+      <td>${renderCurriculumBadges(m)}</td>
+      <td class="text-center">
+        <a href="course-detail.html?module=${m.module_id}" class="badge badge-info" style="cursor:pointer;">
+          📄 View Resources
+        </a>
+      </td>
+      <td>
+        <button class="btn-outline primary sm" onclick="editModule(${m.module_id})">Edit</button>
+        <button class="btn-outline sm" onclick="openAssignModal(${m.module_id})">Assign Students</button>
+        <button class="btn-outline danger sm" onclick="deleteModule(${m.module_id})">Delete</button>
+      </td>
+    </tr>`).join('');
+}
+
+function renderCurriculumBadges(m) {
+  const entries = m.curriculum || [];
+  if (!entries.length) return '<span class="curr-empty">No curriculum yet</span>';
+  return `<div class="curr-badges">${entries.map(c => `
+    <span class="curr-badge" title="${Utils.esc(c.year_label||'')}">
+      ${Utils.esc(c.specialty_name || '?')}${c.study_year ? ' · Y'+c.study_year : ''} · S${c.semester||'?'}
+    </span>`).join('')}</div>`;
+}
+
+// ══════════════════════════════════════════════════════
+//  ADD / EDIT MODULE MODAL
+// ══════════════════════════════════════════════════════
+
+function populateCurriculumSpecialtyDropdown() {
+  const sel = document.getElementById('curr-specialty');
+  sel.innerHTML = _specialties.map(s =>
+    `<option value="${s.specialty_id}">${Utils.esc(s.name)}</option>`
+  ).join('');
+}
+
+function populateTeacherDropdown() {
+  const sel = document.getElementById('mt-teacher');
+  sel.innerHTML = _teachers.length
+    ? _teachers.map(t => `<option value="${t.user_id}">${Utils.esc(t.full_name || t.username)}</option>`).join('')
+    : '<option value="">No teachers found</option>';
+}
+
+function openModuleModal() {
+  _editId = null;
+  document.getElementById('module-modal-title').textContent = 'Add Module';
+  ['m-name','m-code','m-desc'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('m-coef').value = '3';
+  document.getElementById('m-credits').value = '3';
+
+  // Curriculum: show the section but disable add until module is saved
+  document.getElementById('curr-note-new').style.display = '';
+  document.getElementById('curr-add-btn').disabled = true;
+  document.getElementById('curr-list').innerHTML = '<span class="curr-empty">Save the module first to add curriculum mappings.</span>';
+  populateCurriculumSpecialtyDropdown();
+
+  // Teacher section hidden until editing
+  document.getElementById('teacher-section').style.display = 'none';
+
+  document.getElementById('module-modal').classList.add('open');
+}
+
+function closeModuleModal() {
+  document.getElementById('module-modal').classList.remove('open');
+}
+
+async function editModule(id) {
+  const m = _all.find(x => x.module_id === id);
+  if (!m) { Utils.toast('Module not found in local list.', 'error'); return; }
+  _editId = id;
+
+  document.getElementById('module-modal-title').textContent = 'Edit Module';
+  document.getElementById('m-name').value    = m.name || '';
+  document.getElementById('m-code').value    = m.code || '';
+  document.getElementById('m-coef').value    = String(m.coefficient || 3);
+  document.getElementById('m-credits').value = String(m.credits != null ? m.credits : 3);
+  document.getElementById('m-desc').value    = m.description || '';
+
+  // Curriculum section — fully enabled
+  document.getElementById('curr-note-new').style.display = 'none';
+  document.getElementById('curr-add-btn').disabled = false;
+  populateCurriculumSpecialtyDropdown();
+  renderCurriculumList(m.curriculum || []);
+
+  // Teacher section — enabled and loaded
+  document.getElementById('teacher-section').style.display = 'block';
+  populateTeacherDropdown();
+  await refreshTeacherList();
+
+  document.getElementById('module-modal').classList.add('open');
+}
+
+function renderCurriculumList(entries) {
+  const div = document.getElementById('curr-list');
+  if (!entries.length) {
+    div.innerHTML = '<span class="curr-empty">No mappings yet — add one below.</span>';
+    return;
+  }
+  div.innerHTML = `<div class="curr-badges">${entries.map(c => `
+    <span class="curr-badge">
+      ${Utils.esc(c.specialty_name || '?')}${c.study_year ? ' · Y'+c.study_year : ''} · S${c.semester||'?'}
+      <span class="x" onclick="removeCurriculumEntry(${c.curriculum_id})" title="Remove">×</span>
+    </span>`).join('')}</div>`;
+}
+
+async function addCurriculumEntry() {
+  if (!_editId) return;
+  const specialtyId = parseInt(document.getElementById('curr-specialty').value, 10);
+  const studyYear   = parseInt(document.getElementById('curr-study-year').value, 10);
+  const semester    = parseInt(document.getElementById('curr-semester').value, 10);
+  if (!specialtyId || !studyYear || !semester) { Utils.toast('Pick a specialty, formation year and semester first.', 'warning'); return; }
+  try {
+    await API.admin.addCurriculumEntry(_editId, { specialty_id: specialtyId, study_year: studyYear, semester });
+    Utils.toast('Curriculum mapping added.', 'success');
+    await refreshEditedModule();
+  } catch (e) {
+    Utils.toast(e.message || 'Failed to add mapping.', 'error');
+  }
+}
+
+async function removeCurriculumEntry(curriculumId) {
+  try {
+    await API.admin.deleteCurriculumEntry(curriculumId);
+    Utils.toast('Mapping removed.', 'success');
+    await refreshEditedModule();
+  } catch (e) {
+    Utils.toast(e.message || 'Failed to remove mapping.', 'error');
+  }
+}
+
+async function refreshEditedModule() {
+  const fresh = await API.admin.getModules();
+  _all = fresh;
+  const m = _all.find(x => x.module_id === _editId);
+  renderCurriculumList(m ? (m.curriculum || []) : []);
+  filterModules();
+}
+
+// ── Teacher assignment helpers ─────────────────────
+
+async function refreshTeacherList() {
+  if (!_editId) return;
+  try {
+    const rows = await API.admin.getModuleTeachers(_editId);
+    const div = document.getElementById('teacher-list');
+    if (!rows.length) {
+      div.innerHTML = '<span class="curr-empty">No teachers assigned yet.</span>';
+      return;
+    }
+    div.innerHTML = rows.map(r => `
+      <span class="teacher-badge">
+        <span class="sess">${Utils.esc(r.session_type)}</span>
+        ${Utils.esc(r.teacher_name)}
+        <span class="x" onclick="removeTeacherEntry(${r.id})" title="Remove">×</span>
+      </span>`).join('');
+  } catch (e) {
+    document.getElementById('teacher-list').innerHTML =
+      '<span class="curr-empty text-muted">Could not load teachers.</span>';
+  }
+}
+
+async function addTeacherEntry() {
+  if (!_editId) return;
+  const teacherId   = parseInt(document.getElementById('mt-teacher').value, 10);
+  const sessionType = document.getElementById('mt-session').value;
+  if (!teacherId) { Utils.toast('Select a teacher first.', 'warning'); return; }
+  try {
+    await API.admin.addModuleTeacher(_editId, { teacher_id: teacherId, session_type: sessionType });
+    Utils.toast('Teacher assigned.', 'success');
+    await refreshTeacherList();
+  } catch (e) {
+    Utils.toast(e.message || 'Failed to assign teacher.', 'error');
+  }
+}
+
+async function removeTeacherEntry(entryId) {
+  try {
+    await API.admin.removeModuleTeacher(_editId, entryId);
+    Utils.toast('Teacher removed.', 'success');
+    await refreshTeacherList();
+  } catch (e) {
+    Utils.toast(e.message || 'Failed to remove teacher.', 'error');
+  }
+}
+
+// ── Save / Delete ──────────────────────────────────
+
+async function saveModule() {
+  const name = document.getElementById('m-name').value.trim();
+  if (!name) { Utils.toast('Module name is required.', 'warning'); return; }
+
+  const data = {
+    name,
+    code:        document.getElementById('m-code').value.trim(),
+    coefficient: parseInt(document.getElementById('m-coef').value, 10),
+    credits:     parseInt(document.getElementById('m-credits').value, 10) || 0,
+    description: document.getElementById('m-desc').value.trim()
+  };
+
+  const btn = document.getElementById('save-module-btn');
+  btn.disabled = true;
+  try {
+    if (_editId) {
+      await API.admin.updateModule(_editId, data);
+      Utils.toast('Module updated!', 'success');
+      closeModuleModal();
+      await load();
+    } else {
+      // Create → then immediately switch to Edit so admin can
+      // add curriculum mappings and assign teachers right away.
+      const created = await API.admin.createModule(data);
+      Utils.toast('Module created! Now add curriculum mappings below.', 'success');
+      await load();  // refresh _all so editModule finds it
+      await editModule(created.module_id);  // open edit mode in same modal
+    }
+  } catch (e) {
+    Utils.toast('Failed to save module: ' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteModule(id) {
+  const m = _all.find(x => x.module_id === id);
+  if (!confirm(`Delete module "${m?.name}"? This cannot be undone.`)) return;
+  try {
+    await API.admin.deleteModule(id);
+    Utils.toast('Module deleted.', 'success');
+    await load();
+  } catch (e) {
+    Utils.toast('Failed to delete: ' + e.message, 'error');
+  }
+}
+
+// ══════════════════════════════════════════════════════
+//  ASSIGN STUDENTS MODAL  (replaces Bulk Enroll)
+// ══════════════════════════════════════════════════════
+
+let _assignModuleId = null;
+
+function openAssignModal(moduleId) {
+  _assignModuleId = moduleId;
+  const m = (_all || []).find(x => x.module_id === moduleId);
+  document.getElementById('assign-module-name').textContent = m ? m.name : ('#' + moduleId);
+  document.getElementById('assign-result').style.display = 'none';
+  document.getElementById('assign-result').innerHTML = '';
+  document.getElementById('assign-btn').disabled = false;
+  document.getElementById('assign-btn').textContent = 'Enroll Students';
+
+  // Populate specialty dropdown
+  const spSel = document.getElementById('assign-specialty');
+  spSel.innerHTML = _specialties.length
+    ? _specialties.map(s => `<option value="${s.specialty_id}">${Utils.esc(s.name)}</option>`).join('')
+    : '<option value="">No specialties found</option>';
+
+  // Pre-select specialty, formation year and semester from curriculum (if any)
+  if (m && m.curriculum && m.curriculum.length > 0) {
+    const first = m.curriculum[0];
+    if (first.specialty_id) spSel.value = String(first.specialty_id);
+    if (first.study_year)   document.getElementById('assign-study-year').value = String(first.study_year);
+    if (first.semester)     document.getElementById('assign-semester').value   = String(first.semester);
+  } else {
+    document.getElementById('assign-study-year').value = '';
+    document.getElementById('assign-semester').value   = '';
+  }
+
+  document.getElementById('assign-modal').classList.add('open');
+}
+
+function closeAssignModal() {
+  document.getElementById('assign-modal').classList.remove('open');
+}
+
+async function runAssign() {
+  if (!_assignModuleId) return;
+  const specialtyId = parseInt(document.getElementById('assign-specialty').value, 10);
+  const studyYearVal = document.getElementById('assign-study-year').value;
+  const semesterVal  = document.getElementById('assign-semester').value;
+  if (!specialtyId) { Utils.toast('Select a specialty first.', 'warning'); return; }
+
+  const btn    = document.getElementById('assign-btn');
+  const result = document.getElementById('assign-result');
+  btn.disabled = true;
+  btn.textContent = 'Enrolling…';
+  result.style.display = 'block';
+  result.innerHTML = '<div class="text-muted text-sm">Working…</div>';
+
+  try {
+    const body = { specialty_id: specialtyId };
+    if (studyYearVal) body.study_year = parseInt(studyYearVal, 10);
+    if (semesterVal)  body.semester   = parseInt(semesterVal, 10);
+
+    const res = await API.admin.enrollBySpecialty(_assignModuleId, body);
+
+    const enrolled = res.enrolled || [];
+    const already  = res.already_enrolled || [];
+    const total    = res.total_students || 0;
+
+    let html = `
+      <div class="mb-2" style="font-size:0.9em;">
+        <b>${total}</b> students found in this specialty.
+        <b style="color:#16a34a;">${enrolled.length}</b> newly enrolled,
+        <b style="color:#6b7280;">${already.length}</b> already enrolled.
+      </div>`;
+
+    if (enrolled.length > 0) {
+      const preview = enrolled.slice(0, 6).map(e => Utils.esc(e.full_name || e.username)).join(', ');
+      html += `<div class="text-xs text-muted">Enrolled: ${preview}${enrolled.length > 6 ? `, +${enrolled.length - 6} more` : ''}</div>`;
+    }
+    if (total === 0) {
+      html += `<div class="text-xs" style="color:#f59e0b;margin-top:4px;">
+        No students found for this specialty. Make sure students are placed in sections
+        belonging to this specialty (User Management → Student Profile → Section).
+      </div>`;
+    }
+    result.innerHTML = html;
+    Utils.toast(`${enrolled.length} student(s) enrolled.`, enrolled.length > 0 ? 'success' : 'info');
+  } catch (e) {
+    result.innerHTML = `<div class="text-muted">Failed: ${Utils.esc(e.message || '')}</div>`;
+    Utils.toast('Enrollment failed: ' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Enroll Students';
+  }
+}
+
+// ── Boot ─────────────────────────────────────────────
+load();
+</script>
+</body>
+</html>

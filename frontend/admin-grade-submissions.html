@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grade Submission Requests — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      margin-bottom: 20px;
+    }
+    .toolbar .form-control { max-width: 220px; }
+
+    .create-card {
+      background: var(--surface, #fff);
+      border: 1px solid var(--border, #e5e7eb);
+      border-radius: 12px;
+      padding: 20px 24px;
+      margin-bottom: 28px;
+    }
+    .create-card h3 { margin: 0 0 16px; font-size: 1em; font-weight: 700; }
+    .create-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 120px 220px auto;
+      gap: 10px;
+      align-items: end;
+    }
+    @media (max-width: 900px) {
+      .create-row { grid-template-columns: 1fr 1fr; }
+    }
+    .field label { display: block; font-size: 0.82em; font-weight: 600;
+                   color: var(--text-muted,#6b7280); margin-bottom: 4px; }
+
+    /* Multi-select combobox */
+    .ms-wrap { position: relative; }
+    .ms-control {
+      min-height: 38px; padding: 4px 32px 4px 8px;
+      border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
+      background: #fff; cursor: pointer;
+      display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+      font-size: 0.9em; position: relative;
+    }
+    .ms-control.open { border-color: var(--primary, #8b1a1a); }
+    .ms-caret {
+      position: absolute; right: 10px; top: 50%;
+      transform: translateY(-50%); color: var(--text-muted,#6b7280);
+      pointer-events: none; font-size: 0.85em;
+    }
+    .ms-placeholder { color: var(--text-muted,#9ca3af); padding: 4px 4px; }
+    .ms-chip {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: var(--secondary-light, #fdf6f6); color: var(--primary, #8b1a1a);
+      border: 1px solid var(--border, #f3d6d6);
+      border-radius: 999px; padding: 2px 8px 2px 10px;
+      font-size: 0.82em; font-weight: 600; max-width: 100%;
+    }
+    .ms-chip-x {
+      cursor: pointer; opacity: 0.65; padding: 0 2px;
+      line-height: 1; font-size: 1.05em;
+    }
+    .ms-chip-x:hover { opacity: 1; }
+
+    /* Panel uses position:fixed so it ESCAPES any ancestor with
+       overflow:hidden or transform (which create new stacking contexts
+       and clip absolute children). The page table card below has
+       overflow:hidden, which clipped the absolute panel in the previous
+       attempt. JS anchors the panel to the control's bounding rect. */
+    .ms-panel {
+      position: fixed; display: none; flex-direction: column;
+      background: #fff; border: 1px solid var(--border, #e5e7eb);
+      border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+      z-index: 9999; max-height: 320px;
+    }
+    .ms-panel.open { display: flex; }
+    .ms-search {
+      padding: 8px; border-bottom: 1px solid var(--border, #e5e7eb);
+    }
+    .ms-search input {
+      width: 100%; border: 1px solid var(--border, #e5e7eb);
+      border-radius: 6px; padding: 6px 10px; font-size: 0.88em;
+      box-sizing: border-box;
+    }
+    .ms-list { overflow-y: auto; flex: 1; padding: 4px 0; min-height: 60px; }
+    .ms-option {
+      display: flex; gap: 8px; align-items: center;
+      padding: 7px 12px; cursor: pointer; font-size: 0.88em;
+      user-select: none;
+    }
+    .ms-option:hover { background: var(--surface-2, #f9fafb); }
+    .ms-option input[type="checkbox"] { margin: 0; cursor: pointer; flex-shrink: 0; }
+    .ms-option-label { flex: 1; min-width: 0; }
+    .ms-option-sub  { font-size: 0.78em; color: var(--text-muted,#6b7280); }
+    .ms-option.empty { color: var(--text-muted,#6b7280); cursor: default; padding: 14px 12px; }
+    .ms-option.empty:hover { background: transparent; }
+    .ms-actions {
+      display: flex; justify-content: space-between;
+      padding: 6px 10px; border-top: 1px solid var(--border, #e5e7eb);
+      font-size: 0.8em;
+    }
+    .ms-actions button {
+      background: none; border: none; color: var(--primary, #8b1a1a);
+      cursor: pointer; font-weight: 600; padding: 2px 4px;
+    }
+    .ms-actions button:hover { text-decoration: underline; }
+
+    .req-table th, .req-table td { vertical-align: middle; }
+    .badge-pending { background:#fef3c7; color:#92400e; padding:2px 8px;
+                     border-radius:999px; font-size:0.78em; font-weight:700; }
+    .badge-done    { background:#dcfce7; color:#15803d; padding:2px 8px;
+                     border-radius:999px; font-size:0.78em; font-weight:700; }
+    .progress-bar-wrap {
+      height: 6px; background: var(--border,#e5e7eb);
+      border-radius: 99px; min-width: 80px; overflow: hidden;
+    }
+    .progress-bar-fill {
+      height: 100%; border-radius: 99px;
+      background: var(--primary, #8b1a1a);
+      transition: width .3s;
+    }
+    .deadline-overdue { color: #dc2626; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+
+    <div class="page-body" id="page-body">
+
+      <div class="grid grid-3" style="margin-bottom:28px;" id="summary-tiles">
+        <div class="stat-tile">
+          <div class="stat-tile-icon warning">📋</div>
+          <div class="stat-tile-value" id="tile-pending">—</div>
+          <div class="stat-tile-label">Open Requests</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-icon success">✅</div>
+          <div class="stat-tile-value" id="tile-done">—</div>
+          <div class="stat-tile-label">Completed</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-icon danger">⏰</div>
+          <div class="stat-tile-value" id="tile-overdue">—</div>
+          <div class="stat-tile-label">Overdue</div>
+        </div>
+      </div>
+
+      <div class="create-card">
+        <h3>📤 Send a New Grade Submission Request</h3>
+        <p style="font-size:0.88em; color:var(--text-muted,#6b7280); margin:-8px 0 16px;">
+          Pick one or more teachers and one or more modules — every (teacher × module)
+          pair becomes its own request. Each teacher gets an in-app notification and a
+          deadline reminder. A request auto-completes when all enrolled students have
+          a final mark.
+        </p>
+        <div class="create-row">
+          <div class="field">
+            <label>Teachers</label>
+            <div class="ms-wrap" id="ms-teacher"></div>
+          </div>
+          <div class="field">
+            <label>Modules</label>
+            <div class="ms-wrap" id="ms-module"></div>
+          </div>
+          <div class="field">
+            <label>Semester</label>
+            <select class="form-control" id="f-semester">
+              <option value="1">Semester 1</option>
+              <option value="2">Semester 2</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Deadline (optional)</label>
+            <input type="datetime-local" class="form-control" id="f-deadline">
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <button class="btn-primary" id="send-btn" onclick="sendRequest()">Send Request</button>
+          </div>
+        </div>
+        <div id="send-summary" style="font-size:0.82em;color:var(--text-muted,#6b7280);margin-top:10px;"></div>
+      </div>
+
+      <div class="toolbar">
+        <input class="form-control" id="filter-search" placeholder="Search teacher or module…"
+               oninput="applyFilters()">
+        <select class="form-control" id="filter-status" onchange="applyFilters()">
+          <option value="">All statuses</option>
+          <option value="PENDING">Pending</option>
+          <option value="DONE">Done</option>
+        </select>
+        <select class="form-control" id="filter-sem" onchange="applyFilters()">
+          <option value="">All semesters</option>
+          <option value="1">Semester 1</option>
+          <option value="2">Semester 2</option>
+        </select>
+        <button class="btn-outline" onclick="loadRequests()" title="Refresh">↻ Refresh</button>
+      </div>
+
+      <div class="card" style="padding:0; overflow:hidden;" id="requests-card">
+        <div class="table-wrap">
+          <table class="req-table">
+            <thead>
+              <tr>
+                <th>Teacher</th>
+                <th>Module</th>
+                <th>Sem</th>
+                <th>Progress</th>
+                <th>Deadline</th>
+                <th>Status</th>
+                <th>Sent</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="req-tbody">
+              <tr><td colspan="8" class="text-center text-muted" style="padding:32px;">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    <!-- Multi-select panels are rendered HERE (direct children of body) so they
+     escape every ancestor's stacking context and overflow:hidden. JS keeps
+     them positioned at the control's bounding rect. -->
+      <div id="ms-panel-root"></div>
+    </div>
+  </main>
+</div>
+
+
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+if (!App.init('Grade Submission Requests', 'ADMIN')) throw new Error('Auth failed');
+
+let _allRequests  = [];
+let _allTeachers  = [];
+let _allModules   = [];
+
+let _msTeacher = null;
+let _msModule  = null;
+
+async function init() {
+  try {
+    const [usersResp, modulesResp, requests] = await Promise.all([
+      API.admin.getUsers('TEACHER'),
+      API.admin.getModules(),
+      _get('/grade-submissions/admin')
+    ]);
+
+    _allTeachers = usersResp || [];
+    _allModules  = modulesResp || [];
+    _allRequests = requests   || [];
+
+    _msTeacher = makeMultiSelect({
+      wrapId:      'ms-teacher',
+      placeholder: 'Select teachers…',
+      items: _allTeachers.map(t => ({
+        id:    t.user_id,
+        label: t.full_name || t.username || ('#' + t.user_id),
+        sub:   t.department || t.email || ''
+      })),
+      onChange: updateSendSummary
+    });
+
+    _msModule = makeMultiSelect({
+      wrapId:      'ms-module',
+      placeholder: 'Select modules…',
+      items: _allModules.map(m => ({
+        id:    m.module_id,
+        label: m.name || ('#' + m.module_id),
+        sub:   m.code || ''
+      })),
+      onChange: updateSendSummary
+    });
+
+    renderTiles();
+    renderTable(_allRequests);
+    updateSendSummary();
+  } catch(e) {
+    console.error('init failed', e);
+    Utils.toast('Failed to load data — ' + (e.message || e), 'error');
+  }
+}
+
+// ── Multi-select widget ──────────────────────────────────────────────────────
+// The panel is appended to #ms-panel-root (a direct child of <body>) so it
+// escapes ancestor stacking contexts and overflow:hidden. JS positions it
+// at the control's bounding rect on open and on scroll/resize.
+
+let _msCounter = 0;
+function makeMultiSelect(opts) {
+  const wrap   = document.getElementById(opts.wrapId);
+  const myId   = 'ms' + (++_msCounter);
+  const items  = (opts.items || []).slice();
+  const sel    = new Set();
+  let   filter = '';
+
+  // Render the visible control inline; the panel goes to the body-level root.
+  wrap.innerHTML = `
+    <div class="ms-control" data-ms="${myId}">
+      <span class="ms-placeholder">${escapeHtml(opts.placeholder || 'Select…')}</span>
+      <span class="ms-caret">▾</span>
+    </div>
+  `;
+  const control = wrap.querySelector('.ms-control');
+
+  const panelRoot = document.getElementById('ms-panel-root');
+  const panel = document.createElement('div');
+  panel.className = 'ms-panel';
+  panel.dataset.ms = myId;
+  panel.innerHTML = `
+    <div class="ms-search"><input type="text" placeholder="Search…" autocomplete="off"></div>
+    <div class="ms-list"></div>
+    <div class="ms-actions">
+      <button type="button" data-act="all">Select all</button>
+      <button type="button" data-act="none">Clear</button>
+    </div>
+  `;
+  panelRoot.appendChild(panel);
+
+  const search = panel.querySelector('.ms-search input');
+  const list   = panel.querySelector('.ms-list');
+
+  function renderList() {
+    const q = filter.trim().toLowerCase();
+    const matches = q
+      ? items.filter(i =>
+          String(i.label).toLowerCase().includes(q) ||
+          String(i.sub).toLowerCase().includes(q))
+      : items;
+
+    if (matches.length === 0) {
+      list.innerHTML = items.length === 0
+        ? '<div class="ms-option empty">Nothing to choose from.</div>'
+        : '<div class="ms-option empty">No matches.</div>';
+      return;
+    }
+
+    list.innerHTML = matches.map(i => {
+      const checked = sel.has(i.id) ? 'checked' : '';
+      const sub = i.sub ? `<div class="ms-option-sub">${escapeHtml(i.sub)}</div>` : '';
+      return `<label class="ms-option" data-id="${i.id}">
+        <input type="checkbox" data-id="${i.id}" ${checked}>
+        <span class="ms-option-label">
+          <div>${escapeHtml(i.label)}</div>
+          ${sub}
+        </span>
+      </label>`;
+    }).join('');
+  }
+
+  function renderControl() {
+    const caret = control.querySelector('.ms-caret');
+    while (control.firstChild && control.firstChild !== caret) {
+      control.removeChild(control.firstChild);
+    }
+    if (sel.size === 0) {
+      const ph = document.createElement('span');
+      ph.className = 'ms-placeholder';
+      ph.textContent = opts.placeholder || 'Select…';
+      control.insertBefore(ph, caret);
+      return;
+    }
+    [...sel].forEach(id => {
+      const it = items.find(i => i.id === id);
+      const label = it ? it.label : ('#' + id);
+      const chip = document.createElement('span');
+      chip.className = 'ms-chip';
+      chip.innerHTML = `${escapeHtml(label)}<span class="ms-chip-x" data-id="${id}" title="Remove">×</span>`;
+      control.insertBefore(chip, caret);
+    });
+  }
+
+  function positionPanel() {
+    const r = control.getBoundingClientRect();
+    panel.style.left  = r.left + 'px';
+    panel.style.top   = (r.bottom + 4) + 'px';
+    panel.style.width = r.width + 'px';
+  }
+
+  function open() {
+    positionPanel();
+    panel.classList.add('open');
+    control.classList.add('open');
+    window.addEventListener('scroll', positionPanel, true);
+    window.addEventListener('resize', positionPanel);
+  }
+  function close() {
+    panel.classList.remove('open');
+    control.classList.remove('open');
+    window.removeEventListener('scroll', positionPanel, true);
+    window.removeEventListener('resize', positionPanel);
+  }
+
+  control.addEventListener('click', e => {
+    const x = e.target.closest('.ms-chip-x');
+    if (x) {
+      e.stopPropagation();
+      sel.delete(Number(x.dataset.id));
+      renderControl();
+      renderList();
+      opts.onChange && opts.onChange();
+      return;
+    }
+    if (panel.classList.contains('open')) close();
+    else { open(); search.focus(); }
+  });
+
+  search.addEventListener('input', e => {
+    filter = e.target.value;
+    renderList();
+  });
+
+  panel.addEventListener('click', e => e.stopPropagation());
+
+  list.addEventListener('change', e => {
+    const cb = e.target.closest('input[type="checkbox"]');
+    if (!cb) return;
+    const id = Number(cb.dataset.id);
+    if (cb.checked) sel.add(id); else sel.delete(id);
+    renderControl();
+    opts.onChange && opts.onChange();
+  });
+
+  panel.querySelectorAll('.ms-actions button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.act;
+      if (act === 'all') {
+        const q = filter.trim().toLowerCase();
+        const visible = q
+          ? items.filter(i =>
+              String(i.label).toLowerCase().includes(q) ||
+              String(i.sub).toLowerCase().includes(q))
+          : items;
+        visible.forEach(i => sel.add(i.id));
+      } else if (act === 'none') {
+        sel.clear();
+      }
+      renderControl();
+      renderList();
+      opts.onChange && opts.onChange();
+    });
+  });
+
+  renderList();
+  renderControl();
+
+  return {
+    getSelected: () => [...sel],
+    clear: () => {
+      sel.clear(); filter = ''; search.value = '';
+      renderControl(); renderList();
+      opts.onChange && opts.onChange();
+    }
+  };
+}
+
+// Global outside-click handler. Clicks inside any .ms-wrap (control) or
+// .ms-panel (popup) stay open; everything else closes any open panels.
+document.addEventListener('click', e => {
+  if (e.target.closest('.ms-wrap') || e.target.closest('.ms-panel')) return;
+  document.querySelectorAll('.ms-panel.open').forEach(p => {
+    p.classList.remove('open');
+    const ms = p.dataset.ms;
+    const ctrl = document.querySelector(`.ms-control[data-ms="${ms}"]`);
+    if (ctrl) ctrl.classList.remove('open');
+  });
+});
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+function updateSendSummary() {
+  const t = _msTeacher ? _msTeacher.getSelected().length : 0;
+  const m = _msModule  ? _msModule.getSelected().length  : 0;
+  const el = document.getElementById('send-summary');
+  if (!el) return;
+  if (t === 0 || m === 0) { el.textContent = ''; return; }
+  const total = t * m;
+  el.textContent = `Will send ${total} request${total === 1 ? '' : 's'} (${t} teacher${t===1?'':'s'} × ${m} module${m===1?'':'s'}).`;
+}
+
+async function sendRequest() {
+  const teacherIds = _msTeacher.getSelected();
+  const moduleIds  = _msModule.getSelected();
+  const semester   = parseInt(document.getElementById('f-semester').value);
+  const deadline   = document.getElementById('f-deadline').value;
+
+  if (teacherIds.length === 0) { Utils.toast('Please select at least one teacher.', 'warning'); return; }
+  if (moduleIds.length  === 0) { Utils.toast('Please select at least one module.',  'warning'); return; }
+
+  const pairs = [];
+  for (const tid of teacherIds) for (const mid of moduleIds) {
+    pairs.push({ teacher_id: tid, module_id: mid, semester,
+                 deadline: deadline ? deadline + ':00' : null });
+  }
+
+  const btn = document.getElementById('send-btn');
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = `Sending 0/${pairs.length}…`;
+
+  let okCount = 0;
+  const failed = [];
+  for (let i = 0; i < pairs.length; i++) {
+    try {
+      await _post('/grade-submissions/admin', pairs[i]);
+      okCount++;
+    } catch (e) {
+      failed.push({ reason: (e && e.message) ? e.message : String(e) });
+    }
+    btn.textContent = `Sending ${i+1}/${pairs.length}…`;
+  }
+
+  btn.disabled = false;
+  btn.textContent = orig;
+
+  if (okCount > 0 && failed.length === 0) {
+    Utils.toast(`Sent ${okCount} request${okCount===1?'':'s'} — teachers have been notified.`, 'success');
+    _msTeacher.clear();
+    _msModule.clear();
+    document.getElementById('f-semester').value = '1';
+    document.getElementById('f-deadline').value = '';
+  } else if (okCount > 0 && failed.length > 0) {
+    Utils.toast(`Sent ${okCount}, ${failed.length} failed (likely duplicates).`, 'warning');
+  } else {
+    Utils.toast(`All ${failed.length} requests failed — likely duplicates.`, 'error');
+  }
+
+  await loadRequests();
+}
+
+async function loadRequests() {
+  try {
+    _allRequests = await _get('/grade-submissions/admin');
+    renderTiles();
+    applyFilters();
+  } catch(e) {
+    Utils.toast('Refresh failed.', 'error');
+  }
+}
+
+function renderTiles() {
+  const now = new Date();
+  const pending = _allRequests.filter(r => r.status === 'PENDING').length;
+  const done    = _allRequests.filter(r => r.status === 'DONE').length;
+  const overdue = _allRequests.filter(r =>
+    r.status === 'PENDING' && r.deadline && new Date(r.deadline) < now
+  ).length;
+  document.getElementById('tile-pending').textContent = pending;
+  document.getElementById('tile-done').textContent    = done;
+  document.getElementById('tile-overdue').textContent = overdue;
+}
+
+function applyFilters() {
+  const q      = document.getElementById('filter-search').value.toLowerCase();
+  const status = document.getElementById('filter-status').value;
+  const sem    = document.getElementById('filter-sem').value;
+
+  const filtered = _allRequests.filter(r => {
+    const matchQ = !q ||
+      (r.teacher_name || '').toLowerCase().includes(q) ||
+      (r.module_name  || '').toLowerCase().includes(q);
+    const matchS = !status || r.status === status;
+    const matchSem = !sem   || String(r.semester) === sem;
+    return matchQ && matchS && matchSem;
+  });
+  renderTable(filtered);
+}
+
+function renderTable(rows) {
+  const tbody = document.getElementById('req-tbody');
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted" style="padding:32px;">
+      No requests found. Use the form above to send one.</td></tr>`;
+    return;
+  }
+
+  const now = new Date();
+
+  tbody.innerHTML = rows.map(r => {
+    const statusBadge = r.status === 'PENDING'
+      ? `<span class="badge-pending">⏳ Pending</span>`
+      : `<span class="badge-done">✓ Done</span>`;
+
+    let deadlineCell = '—';
+    if (r.deadline) {
+      const dl = new Date(r.deadline);
+      const isOverdue = r.status === 'PENDING' && dl < now;
+      const label = dl.toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' });
+      deadlineCell = isOverdue
+        ? `<span class="deadline-overdue" title="Overdue">⚠ ${label}</span>`
+        : label;
+    }
+
+    const sentDate = r.created_at
+      ? new Date(r.created_at).toLocaleDateString(undefined, { day:'numeric', month:'short' })
+      : '—';
+
+    const enrolled = r.students_enrolled ?? 0;
+    const gradedCount = r.students_graded ?? 0;
+    let progressCell = `<span class="text-muted text-xs">—</span>`;
+    if (enrolled > 0) {
+      const pct = Math.round((gradedCount / enrolled) * 100);
+      progressCell = `
+        <div style="display:flex;align-items:center;gap:8px;min-width:110px;">
+          <div class="progress-bar-wrap" style="flex:1;">
+            <div class="progress-bar-fill" style="width:${pct}%;
+              background:${pct===100?'#16a34a':'var(--primary,#8b1a1a)'};"></div>
+          </div>
+          <span style="font-size:0.8em;white-space:nowrap;color:var(--text-muted)">
+            ${gradedCount}/${enrolled}
+          </span>
+        </div>`;
+    }
+
+    return `<tr>
+      <td><strong>${Utils.esc(r.teacher_name || '—')}</strong></td>
+      <td>${Utils.esc(r.module_name || '—')}</td>
+      <td>S${r.semester}</td>
+      <td>${progressCell}</td>
+      <td>${deadlineCell}</td>
+      <td>${statusBadge}</td>
+      <td style="color:var(--text-muted);font-size:0.85em;">${sentDate}</td>
+      <td>
+        <button class="btn-outline btn-sm" style="color:#dc2626;border-color:#dc2626;"
+                onclick="cancelRequest(${r.id})" title="Cancel / delete this request">✕ Cancel</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function cancelRequest(id) {
+  if (!confirm('Cancel this grade submission request? The teacher will no longer see it.')) return;
+  try {
+    await _del(`/grade-submissions/admin/${id}`);
+    Utils.toast('Request cancelled.', 'success');
+    await loadRequests();
+  } catch(e) {
+    Utils.toast('Failed to cancel: ' + (e.message || e), 'error');
+  }
+}
+
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+init();
+</script>
+</body>
+</html>

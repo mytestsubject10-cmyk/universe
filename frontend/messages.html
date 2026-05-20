@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Messages — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    /* Scoped helpers — keep style.css clean. */
+    .msg-sidebar-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .msg-sidebar-header input { flex: 1; border-radius: 20px; }
+    .new-dm-btn {
+      width: 36px; height: 36px; border-radius: 50%;
+      background: var(--primary); color: white; border: none;
+      font-size: 1.2rem; line-height: 1; cursor: pointer; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .new-dm-btn:hover { background: var(--primary-dark, #5a1428); }
+
+    /* Directory results inside the New-Message modal. */
+    .dir-list { max-height: 360px; overflow-y: auto; margin-top: 8px; }
+    .dir-item {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 8px; border-radius: 8px; cursor: pointer;
+      border-bottom: 1px solid #f0f0f0;
+    }
+    .dir-item:hover { background: var(--secondary-light); }
+    .dir-item:last-child { border-bottom: none; }
+    .dir-avatar {
+      width: 40px; height: 40px; border-radius: 50%;
+      background: var(--primary); color: white;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 0.85em; flex-shrink: 0;
+    }
+    .dir-name { font-weight: 600; color: #333; font-size: 0.95em; }
+    .dir-sub  { font-size: 0.8em; color: var(--text-muted); }
+    .role-badge {
+      font-size: 0.65em; text-transform: uppercase; letter-spacing: 0.06em;
+      padding: 2px 8px; border-radius: 10px; font-weight: 600; margin-left: 6px;
+    }
+    .role-STUDENT { background: #e3f2fd; color: #1565c0; }
+    .role-TEACHER { background: #fce4ec; color: #ad1457; }
+    .role-ADMIN   { background: #fff3e0; color: #e65100; }
+    .role-DEVELOPER { background: #f3e5f5; color: #6a1b9a; }
+
+    .role-filter-row { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+    .role-chip {
+      font-size: 0.78em; padding: 4px 12px; border-radius: 14px;
+      border: 1px solid var(--border); background: white; cursor: pointer;
+      color: #555;
+    }
+    .role-chip.active { background: var(--primary); color: white; border-color: var(--primary); }
+
+    /* Make sender names in incoming bubbles look like links. */
+    .sender-link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+    .sender-link:hover { opacity: 1 !important; }
+
+    /* Header of the active conversation: clicking the avatar/name
+       opens that person's public profile. */
+    .msg-header-clickable { cursor: pointer; }
+    .msg-header-clickable:hover .chat-name,
+    .msg-header-clickable:hover h3 { text-decoration: underline; }
+
+    /* Hover-revealed actions on your own outgoing bubbles. The wrapper
+       hosts the bubble + a small action row underneath; we toggle the
+       row's visibility via CSS rather than JS to keep things snappy. */
+    .bubble-row-out { display: flex; flex-direction: column; align-items: flex-end; }
+    .bubble-actions {
+      visibility: hidden; opacity: 0; transition: opacity 0.12s;
+      display: flex; gap: 8px; margin-top: 2px; padding: 0 6px;
+    }
+    .bubble-row-out:hover .bubble-actions { visibility: visible; opacity: 1; }
+    .bubble-action {
+      background: none; border: none; cursor: pointer;
+      font-size: 0.72em; color: #888; padding: 0;
+    }
+    .bubble-action:hover { color: var(--primary); text-decoration: underline; }
+    .bubble-action.danger:hover { color: #c62828; }
+
+    /* Inline edit form replaces a bubble while editing. */
+    .bubble-edit {
+      display: flex; flex-direction: column; gap: 6px;
+      background: var(--secondary-light); padding: 8px 10px; border-radius: 12px;
+      max-width: 65%;
+    }
+    .bubble-edit textarea {
+      width: 100%; min-width: 240px; min-height: 48px;
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 8px; font-family: inherit; font-size: 0.9em; resize: vertical;
+    }
+    .bubble-edit-row { display: flex; gap: 6px; justify-content: flex-end; }
+    .bubble-edit-row button { font-size: 0.78em; padding: 4px 10px; border-radius: 6px; }
+    .bubble-edited-tag {
+      font-style: italic; font-size: 0.75em; opacity: 0.6; margin-left: 4px;
+    }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+      <div class="msg-layout">
+        <div class="msg-sidebar">
+          <div class="msg-sidebar-header">
+            <input type="text" class="form-control" placeholder="Search conversations…"
+              oninput="filterChannels(this.value)">
+            <button class="new-dm-btn" title="New message" onclick="openNewMessageModal()">+</button>
+          </div>
+          <div class="msg-list" id="channel-list">
+            <div style="padding:12px;">
+              <div class="skel-text-md" style="height:44px;"></div>
+              <div class="skel-text-md" style="height:44px;"></div>
+              <div class="skel-text-md" style="height:44px;"></div>
+              <div class="skel-text-md" style="height:44px;"></div>
+            </div>
+          </div>
+        </div>
+        <div class="msg-main" id="msg-main">
+          <div class="msg-no-channel">
+            <div style="font-size:2rem;">💬</div>
+            <p>Select a conversation to start messaging.</p>
+            <p class="text-sm text-muted" style="margin-top:6px;">
+              Or click <b>+</b> to find someone and start a new chat.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── New Message modal: search any user, click to start a DM ───
+           Lives INSIDE .page-body (not as a body-level sibling of <main>)
+           so the SPA Router carries it along on navigation. If this lived
+           outside, an SPA-nav INTO this page would never inject the
+           modal, the inline script would null-deref on
+           document.getElementById('role-filter-row'), and the whole
+           script would abort before loadChannels() ever ran — leaving
+           the user staring at skeleton placeholders. -->
+      <div class="modal-overlay" id="new-msg-modal" onclick="closeModal(event,'new-msg-modal')">
+        <div class="modal">
+          <div class="modal-title">New Message</div>
+          <input type="text" class="form-control" id="dir-search" placeholder="Search by name, username, or email…"
+            oninput="onDirSearchInput()" autocomplete="off">
+          <div class="role-filter-row" id="role-filter-row">
+            <div class="role-chip active" data-role=""          onclick="setRoleFilter(this,'')">All</div>
+            <div class="role-chip"        data-role="STUDENT"   onclick="setRoleFilter(this,'STUDENT')">Students</div>
+            <div class="role-chip"        data-role="TEACHER"   onclick="setRoleFilter(this,'TEACHER')">Teachers</div>
+            <div class="role-chip"        data-role="ADMIN"     onclick="setRoleFilter(this,'ADMIN')">Admins</div>
+            <!-- DEVELOPER chip is added at runtime, admins only. The backend also enforces this. -->
+          </div>
+          <div class="dir-list" id="dir-list">
+            <div class="text-center text-muted text-sm" style="padding:24px;">Start typing or pick a role to browse.</div>
+          </div>
+          <div class="modal-actions">
+            <button class="btn-secondary" onclick="document.getElementById('new-msg-modal').classList.remove('open')">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+function closeModal(e, id) { if (e.target.id === id) document.getElementById(id).classList.remove('open'); }
+
+if (!App.init('Messages')) throw new Error('Auth failed');
+
+// Admins get an extra "Developers" chip in the people picker. Backend
+// enforces the same rule; this is purely a UI affordance.
+//
+// Guarded against a missing #role-filter-row: if the modal HTML hasn't
+// been injected yet (e.g. mid-SPA-navigation), we silently skip rather
+// than throw, which would abort the rest of the page script and leave
+// the conversation list stuck on its skeleton.
+if (Session.getRole() === 'ADMIN') {
+  const row = document.getElementById('role-filter-row');
+  if (row && !row.querySelector('[data-role="DEVELOPER"]')) {
+    const chip = document.createElement('div');
+    chip.className = 'role-chip';
+    chip.setAttribute('data-role', 'DEVELOPER');
+    chip.textContent = 'Developers';
+    chip.onclick = () => setRoleFilter(chip, 'DEVELOPER');
+    row.appendChild(chip);
+  }
+}
+
+let _channels = [], _currentChannel = null;
+const _localMessages = {};
+
+// ─── Channel list ────────────────────────────────────────────
+async function loadChannels() {
+  try {
+    _channels = await API.messages.getChannels();
+    _channels.forEach(ch => {
+      if (!(_localMessages[ch.channel_id] !== undefined)) _localMessages[ch.channel_id] = null;
+    });
+    renderChannelList(_channels);
+
+    // Honor ?channel=N in the URL — used when redirected from a profile's "Send message" button.
+    const params = new URLSearchParams(location.search);
+    const wantId = parseInt(params.get('channel'), 10);
+    if (wantId && _channels.some(c => c.channel_id === wantId)) {
+      openChannel(wantId);
+    }
+  } catch(e) {
+    document.getElementById('channel-list').innerHTML =
+      '<div class="empty-state" style="padding:24px;text-align:center;">' +
+      '<div style="font-size:1.5rem;margin-bottom:8px;">💬</div>' +
+      '<div class="text-muted text-sm">No conversations yet.<br>Click <b>+</b> above to start one.</div>' +
+      '</div>';
+  }
+}
+
+function renderChannelList(channels) {
+  if (!channels.length) {
+    document.getElementById('channel-list').innerHTML =
+      '<div class="empty-state" style="padding:24px;text-align:center;">' +
+      '<div style="font-size:1.5rem;margin-bottom:8px;">💬</div>' +
+      '<div class="text-muted text-sm">No conversations yet.<br>Click <b>+</b> above to start one.</div>' +
+      '</div>';
+    return;
+  }
+  document.getElementById('channel-list').innerHTML = channels.map(ch => {
+    const initials = (ch.channel_name||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+    const preview = (_localMessages[ch.channel_id] || []).slice(-1)[0]?.content || ch.last_message || '';
+    return `<div class="chat-item${_currentChannel===ch.channel_id?' active':''}" onclick="openChannel(${ch.channel_id})">
+      <div class="chat-avatar">${Utils.esc(initials)}</div>
+      <div style="flex:1;min-width:0;">
+        <div class="flex justify-between">
+          <div class="chat-name">${Utils.esc(ch.channel_name)} ${ch.is_muted ? '<span title="Muted" style="opacity:0.55;font-size:0.85em;">🔕</span>' : ''}</div>
+          <div class="chat-time">${ch.last_message_time ? Utils.timeAgo(ch.last_message_time) : ''}</div>
+        </div>
+        <div class="chat-preview">${Utils.esc(preview)}</div>
+      </div>
+      ${ch.unread_count > 0 ? '<div class="unread-dot"></div>' : ''}
+    </div>`;
+  }).join('');
+}
+
+async function openChannel(channelId) {
+  _currentChannel = channelId;
+  renderChannelList(_channels);
+  const ch = _channels.find(c => c.channel_id === channelId);
+
+  if (_localMessages[channelId] === null || _localMessages[channelId] === undefined) {
+    try {
+      const fetched = await API.messages.getMessages(channelId);
+      _localMessages[channelId] = fetched;
+    } catch(e) {
+      _localMessages[channelId] = [];
+    }
+  }
+  renderMessageView(ch, _localMessages[channelId]);
+
+  // Mark the channel read on the server, and clear the unread dot locally so
+  // the UI updates instantly without waiting for a round trip. Fire-and-forget
+  // — a transient failure here shouldn't block the user from reading messages.
+  if (ch && ch.unread_count > 0) {
+    ch.unread_count = 0;
+    renderChannelList(_channels);
+  }
+  try { await API.messages.markChannelRead(channelId); } catch (_) {}
+}
+
+/**
+ * Mute / unmute the active channel. Optimistic update so the bell flips
+ * immediately; rolls back if the API rejects.
+ */
+async function toggleChannelMute(channelId) {
+  const ch = _channels.find(c => c.channel_id === channelId);
+  if (!ch) return;
+  const wasMuted = !!ch.is_muted;
+  ch.is_muted = !wasMuted;
+  // Re-render both the list (icon next to name) and the open chat header.
+  renderChannelList(_channels);
+  renderMessageView(ch, _localMessages[channelId] || []);
+
+  try {
+    if (wasMuted) {
+      await API.messages.unmuteChannel(channelId);
+      Utils.toast('Unmuted — you\'ll get notifications for new messages.', 'success');
+    } else {
+      await API.messages.muteChannel(channelId);
+      Utils.toast('Muted — no more notifications for this channel.', 'success');
+    }
+  } catch (e) {
+    ch.is_muted = wasMuted; // rollback
+    renderChannelList(_channels);
+    renderMessageView(ch, _localMessages[channelId] || []);
+    Utils.toast(e.message || 'Could not update mute setting.', 'error');
+  }
+}
+
+/**
+ * Find the "other person" in a 1:1 DM channel.
+ * The backend now returns other_user_id directly on each channel, so we
+ * no longer have to scan the message list (which fails when the other
+ * party hasn't spoken yet).
+ */
+function otherUserIdForChannel(ch) {
+  if (!ch || ch.is_group) return null;
+  return ch.other_user_id || null;
+}
+
+function renderMessageView(ch, msgs) {
+  const myId = Session.getUser().user_id;
+  const otherId = otherUserIdForChannel(ch);
+  // The avatar+name area opens the profile (DM only). The mute bell is a
+  // sibling so it doesn't inherit that click — no need for stopPropagation.
+  const profileClick = otherId
+    ? `onclick="window.location.href='profile.html?user_id=${otherId}'"`
+    : '';
+  const profileCls = otherId ? 'msg-header-info msg-header-clickable' : 'msg-header-info';
+  const muted = !!ch?.is_muted;
+
+  document.getElementById('msg-main').innerHTML = `
+    <div class="msg-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+      <div class="${profileCls}" ${profileClick} title="${otherId ? 'View profile' : ''}"
+           style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;">
+        <div class="chat-avatar">${Utils.esc((ch?.channel_name||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase())}</div>
+        <div style="min-width:0;">
+          <h3 style="font-size:1.05em;">${Utils.esc(ch?.channel_name||'')} ${muted ? '<span title="Muted" style="opacity:0.6;font-size:0.85em;">🔕</span>' : ''}</h3>
+          <div class="text-xs text-muted">${ch?.is_group ? 'Group channel' : 'Direct message'}${otherId ? ' · click to view profile' : ''}</div>
+        </div>
+      </div>
+      <button class="icon-btn" title="${muted ? 'Unmute notifications' : 'Mute notifications'}"
+              onclick="toggleChannelMute(${ch?.channel_id})"
+              style="font-size:1.15em;flex-shrink:0;">
+        ${muted ? '🔕' : '🔔'}
+      </button>
+    </div>
+    <div class="msg-body" id="msg-body">
+      ${!msgs || msgs.length === 0
+        ? '<p class="text-center text-muted text-sm" style="padding-top:32px;">No messages yet. Say hello!</p>'
+        : msgs.map(m => renderBubble(m, myId)).join('')}
+    </div>
+    <div class="msg-input-area">
+      <label class="attach-btn" title="Attach file" for="msg-file-input"
+        style="display:flex;align-items:center;justify-content:center;width:40px;height:40px;
+               border-radius:50%;background:var(--secondary-light);cursor:pointer;font-size:1.2em;
+               flex-shrink:0;">📎</label>
+      <input type="file" id="msg-file-input" style="display:none;"
+        accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.md,.png,.jpg,.jpeg,.gif,.webp,.zip"
+        onchange="onAttachmentPicked()">
+      <input type="text" class="form-control" id="msg-input"
+        placeholder="Type a message…" style="flex:1;border-radius:20px;"
+        onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage();}">
+      <button class="btn-primary auto-w" onclick="sendMessage()">Send</button>
+    </div>
+    <div id="msg-attach-preview" style="display:none;padding:6px 12px;border-top:1px solid var(--border);"></div>`;
+  const body = document.getElementById('msg-body');
+  if (body) body.scrollTop = body.scrollHeight;
+  setTimeout(() => document.getElementById('msg-input')?.focus(), 50);
+}
+
+/**
+ * Render a single message bubble. Pulled out of renderMessageView so the
+ * edit/cancel handlers can re-render just one bubble without redrawing
+ * the whole list (which would lose scroll position).
+ */
+function renderBubble(m, myId) {
+  const isMine = m.sender_id === myId;
+  const editedTag = m.edited_at ? `<span class="bubble-edited-tag">(edited)</span>` : '';
+  const hasText = m.content && m.content.trim().length > 0;
+  const hasAttachment = !!m.attachment_url;
+
+  // Edit window: 5 minutes from sent_at. Computed client-side as a UX
+  // courtesy — if the user clicks Edit after the window, the backend will
+  // reject with a clean error anyway. We also hide Edit on attachment-only
+  // messages — there's no text to edit.
+  const within5min = m.sent_at &&
+    (Date.now() - new Date(m.sent_at).getTime()) < 5 * 60 * 1000;
+  const canEdit = within5min && hasText;
+
+  const bubble = `
+    <div class="bubble ${isMine?'bubble-out':'bubble-in'}" id="bubble-${m.message_id}">
+      ${!isMine ? `<div class="sender-link" style="font-size:0.75em;font-weight:600;opacity:0.7;margin-bottom:3px;" onclick="event.stopPropagation();window.location.href='profile.html?user_id=${m.sender_id}'">${Utils.esc(m.sender_name||'')}</div>` : ''}
+      ${hasText ? `<div class="bubble-content">${Utils.esc(m.content)}</div>` : ''}
+      ${hasAttachment ? renderMessageAttachment(m.attachment_url, m.attachment_name) : ''}
+      <div class="bubble-time">${Utils.timeAgo(m.sent_at)}${editedTag}</div>
+    </div>`;
+
+  if (!isMine) {
+    return `<div>${bubble}</div>`;
+  }
+  return `
+    <div class="bubble-row-out" id="bubble-row-${m.message_id}">
+      ${bubble}
+      <div class="bubble-actions">
+        ${canEdit ? `<button class="bubble-action" onclick="startEditMessage(${m.message_id})">Edit</button>` : ''}
+        <button class="bubble-action danger" onclick="deleteMessage(${m.message_id})">Delete</button>
+      </div>
+    </div>`;
+}
+
+/**
+ * Render an attachment link/thumbnail inside a chat bubble. Mirrors the
+ * pattern used by the discussion page so users see a consistent UI.
+ */
+function renderMessageAttachment(url, name) {
+  if (!url) return '';
+  const fname = name || url.split('/').pop() || 'Attachment';
+  const safeUrl  = Utils.esc(url);
+  const safeName = Utils.esc(fname);
+  const isImg = /\.(png|jpe?g|gif|webp|svg)$/i.test(url);
+  // Inline image preview for images, file-pill for everything else.
+  if (isImg) {
+    const fullUrl = url.startsWith('http') ? url : ((window._ENV?.BACKEND ?? 'http://localhost:8080') + url);
+    return `<img src="${fullUrl}" alt="${safeName}"
+      style="display:block;max-width:240px;max-height:240px;margin-top:6px;border-radius:8px;cursor:pointer;"
+      onclick="event.stopPropagation();FileViewer.open('${safeUrl}','${safeName}')">`;
+  }
+  return `<button class="bubble-attach" onclick="event.stopPropagation();FileViewer.open('${safeUrl}','${safeName}')"
+    style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:0.85em;padding:6px 10px;
+           background:rgba(255,255,255,0.18);border:none;border-radius:6px;color:inherit;cursor:pointer;
+           font-weight:600;text-align:left;">
+    📎 ${safeName}
+  </button>`;
+}
+
+/**
+ * Replace a bubble with an inline editor. We keep the original content in a
+ * data-original attribute so Cancel can put it back without a re-fetch.
+ */
+function startEditMessage(messageId) {
+  const msg = (_localMessages[_currentChannel] || []).find(m => m.message_id === messageId);
+  if (!msg) return;
+  const row = document.getElementById(`bubble-row-${messageId}`);
+  if (!row) return;
+  row.innerHTML = `
+    <div class="bubble-edit">
+      <textarea id="bubble-edit-textarea-${messageId}">${Utils.esc(msg.content)}</textarea>
+      <div class="bubble-edit-row">
+        <button class="btn-secondary auto-w" onclick="cancelEditMessage(${messageId})">Cancel</button>
+        <button class="btn-primary auto-w" onclick="saveEditMessage(${messageId})">Save</button>
+      </div>
+    </div>`;
+  setTimeout(() => {
+    const ta = document.getElementById(`bubble-edit-textarea-${messageId}`);
+    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  }, 30);
+}
+
+function cancelEditMessage(messageId) {
+  // Just re-render the affected bubble from local state.
+  const msg = (_localMessages[_currentChannel] || []).find(m => m.message_id === messageId);
+  if (!msg) return;
+  const myId = Session.getUser().user_id;
+  const row = document.getElementById(`bubble-row-${messageId}`);
+  if (row) row.outerHTML = renderBubble(msg, myId);
+}
+
+async function saveEditMessage(messageId) {
+  // See deleteMessage — guard against editing a message that hasn't been
+  // assigned a real server ID yet.
+  if (!Number.isInteger(messageId) || messageId > 2_000_000_000) {
+    Utils.toast('Message is still sending — try again in a moment.', 'info');
+    cancelEditMessage(messageId);
+    return;
+  }
+  const ta = document.getElementById(`bubble-edit-textarea-${messageId}`);
+  const newContent = ta ? ta.value.trim() : '';
+  if (!newContent) {
+    Utils.toast('Message cannot be empty.', 'info');
+    return;
+  }
+  try {
+    const updated = await API.messages.edit(messageId, newContent);
+    // Patch local state in place so optimistic UI stays consistent.
+    const list = _localMessages[_currentChannel] || [];
+    const idx = list.findIndex(m => m.message_id === messageId);
+    if (idx !== -1) list[idx] = updated;
+    cancelEditMessage(messageId); // re-render the bubble with new content
+  } catch (e) {
+    Utils.toast(e.message || 'Failed to edit.', 'error');
+  }
+}
+
+async function deleteMessage(messageId) {
+  // Optimistic-message ids come from Date.now() and won't fit in a Java
+  // Integer. If the user clicks Delete on a still-pending message before
+  // the server has assigned a real ID, just refuse — they can retry once
+  // the message is actually sent.
+  if (!Number.isInteger(messageId) || messageId > 2_000_000_000) {
+    Utils.toast('Message is still sending — try again in a moment.', 'info');
+    return;
+  }
+  if (!confirm('Delete this message? This cannot be undone.')) return;
+  try {
+    await API.messages.delete(messageId);
+    // Drop it from local state and re-render.
+    const list = _localMessages[_currentChannel] || [];
+    _localMessages[_currentChannel] = list.filter(m => m.message_id !== messageId);
+    const ch = _channels.find(c => c.channel_id === _currentChannel);
+    renderMessageView(ch, _localMessages[_currentChannel]);
+  } catch (e) {
+    Utils.toast(e.message || 'Failed to delete.', 'error');
+  }
+}
+
+async function sendMessage() {
+  const input = document.getElementById('msg-input');
+  if (!input || !_currentChannel) return;
+  const content = input.value.trim();
+  const fileEl = document.getElementById('msg-file-input');
+  const file = fileEl && fileEl.files && fileEl.files[0] ? fileEl.files[0] : null;
+  if (!content && !file) return;
+
+  const me = Session.getUser();
+  const ch = _channels.find(c => c.channel_id === _currentChannel);
+
+  if (file) {
+    // Validate one more time before sending — guards against the user picking
+    // a file with the input still showing the old preview, or any other state
+    // the picker handler might miss.
+    const v = Upload.validate(file, 'chat');
+    if (!v.ok) { Utils.toast(v.reason, 'error'); return; }
+
+    // Show the upload preview INSIDE the picker preview box, then swap it
+    // for a progress bar as bytes start flying.
+    input.value = '';
+    const preview = document.getElementById('msg-attach-preview');
+    if (preview) preview.style.display = 'block';
+    const onProgress = Upload.showProgress(preview, file);
+    try {
+      const sent = await API.messages.sendWithAttachment(_currentChannel, {
+        content, file, onProgress,
+      });
+      if (!_localMessages[_currentChannel]) _localMessages[_currentChannel] = [];
+      _localMessages[_currentChannel].push(sent);
+      if (ch) ch.last_message = sent.content && sent.content.length > 0
+        ? sent.content : `📎 ${sent.attachment_name || 'attachment'}`;
+      renderMessageView(ch, _localMessages[_currentChannel]);
+      renderChannelList(_channels);
+      // renderMessageView re-creates the input area, so the old preview node
+      // is gone — no manual clear needed. clearAttachment() guards anyway.
+      clearAttachment();
+    } catch (e) {
+      Utils.toast(e.message || 'Failed to send attachment.', 'error');
+      // Restore the preview so the user can retry without re-picking.
+      if (fileEl && fileEl.files && fileEl.files[0]) {
+        Upload.renderPreview(preview, fileEl.files[0], 'chat');
+      }
+    }
+    return;
+  }
+
+  // Text-only send: optimistic, same as before.
+  input.value = '';
+  const optimisticMsg = {
+    message_id: Date.now(), channel_id: _currentChannel,
+    sender_id: me.user_id, sender_name: me.full_name,
+    content, sent_at: new Date().toISOString()
+  };
+  if (!_localMessages[_currentChannel]) _localMessages[_currentChannel] = [];
+  _localMessages[_currentChannel].push(optimisticMsg);
+
+  renderMessageView(ch, _localMessages[_currentChannel]);
+  if (ch) ch.last_message = content;
+  renderChannelList(_channels);
+
+  try {
+    const sent = await API.messages.send(_currentChannel, content);
+    // Replace optimistic id with the real one so edit/delete will work.
+    const idx = _localMessages[_currentChannel].findIndex(m => m.message_id === optimisticMsg.message_id);
+    if (idx !== -1 && sent && sent.message_id) {
+      _localMessages[_currentChannel][idx] = sent;
+    }
+  } catch {
+    Utils.toast('Failed to send message.', 'error');
+  }
+}
+
+/** Show a preview chip below the input — name, size, and validity. */
+function onAttachmentPicked() {
+  const fileEl = document.getElementById('msg-file-input');
+  const preview = document.getElementById('msg-attach-preview');
+  if (!fileEl || !preview) return;
+  const f = fileEl.files && fileEl.files[0];
+  if (!f) { preview.style.display = 'none'; preview.innerHTML = ''; return; }
+
+  preview.style.display = 'block';
+  const v = Upload.renderPreview(preview, f, 'chat');
+  // Append a remove button so the user can drop the file without re-picking.
+  if (preview.firstElementChild) {
+    const btn = document.createElement('button');
+    btn.style.cssText = 'background:none;border:none;cursor:pointer;color:#c62828;font-size:0.95em;margin-left:8px;flex-shrink:0;';
+    btn.innerHTML = '✕';
+    btn.title = 'Remove';
+    btn.onclick = clearAttachment;
+    preview.firstElementChild.appendChild(btn);
+  }
+  if (!v.ok) {
+    // Block sending invalid files: clear so sendMessage() falls into the
+    // "no attachment" branch instead of trying to upload.
+    Utils.toast(v.reason, 'error');
+    fileEl.value = '';
+  }
+}
+
+function clearAttachment() {
+  const fileEl = document.getElementById('msg-file-input');
+  const preview = document.getElementById('msg-attach-preview');
+  if (fileEl) fileEl.value = '';
+  if (preview) { preview.style.display = 'none'; preview.innerHTML = ''; }
+}
+
+function filterChannels(q) {
+  const filtered = _channels.filter(c => (c.channel_name||'').toLowerCase().includes(q.toLowerCase()));
+  renderChannelList(filtered);
+}
+
+// ─── New Message modal: people picker ───────────────────────
+let _dirRoleFilter = '';
+let _dirSearchTimer = null;
+
+function openNewMessageModal() {
+  document.getElementById('new-msg-modal').classList.add('open');
+  document.getElementById('dir-search').value = '';
+  // Show "browse mode" results immediately so the user has something to click
+  // on without typing first. Server caps the list at 50.
+  loadDirectory('', _dirRoleFilter);
+  setTimeout(() => document.getElementById('dir-search')?.focus(), 50);
+}
+
+function setRoleFilter(el, role) {
+  document.querySelectorAll('.role-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  _dirRoleFilter = role;
+  loadDirectory(document.getElementById('dir-search').value.trim(), role);
+}
+
+// Debounced search — don't hammer the server on every keystroke.
+function onDirSearchInput() {
+  clearTimeout(_dirSearchTimer);
+  const q = document.getElementById('dir-search').value.trim();
+  _dirSearchTimer = setTimeout(() => loadDirectory(q, _dirRoleFilter), 200);
+}
+
+async function loadDirectory(q, role) {
+  const list = document.getElementById('dir-list');
+  list.innerHTML = '<div class="text-center text-muted text-sm" style="padding:18px;">Searching…</div>';
+  try {
+    const results = await API.users.search(q, role);
+    if (!results.length) {
+      list.innerHTML = '<div class="text-center text-muted text-sm" style="padding:18px;">No users match.</div>';
+      return;
+    }
+    list.innerHTML = results.map(u => {
+      const initials = (u.full_name||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+      return `<div class="dir-item" onclick="startDM(${u.user_id})">
+        <div class="dir-avatar">${Utils.esc(initials)}</div>
+        <div style="flex:1;min-width:0;">
+          <div class="dir-name">
+            ${Utils.esc(u.full_name||'')}
+            <span class="role-badge role-${Utils.esc(u.role||'')}">${Utils.esc(u.role||'')}</span>
+          </div>
+          <div class="dir-sub">${Utils.esc(u.subtitle || '')}</div>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    list.innerHTML = '<div class="text-center text-muted text-sm" style="padding:18px;">Couldn\'t load directory.</div>';
+  }
+}
+
+/**
+ * Open or reuse a DM with the picked user, then surface it in the channel list
+ * and select it. We refresh the channel list because the new DM might not have
+ * existed before — without the refresh it wouldn't appear.
+ */
+async function startDM(userId) {
+  document.getElementById('new-msg-modal').classList.remove('open');
+  try {
+    const r = await API.messages.createChannel(userId);
+    await loadChannels();
+    if (r && r.channel_id) {
+      // If this was a brand-new channel it has no messages yet, so loadChannels
+      // sees the empty preview and we just open it.
+      openChannel(r.channel_id);
+    }
+  } catch(e) {
+    Utils.toast('Couldn\'t start conversation.', 'error');
+  }
+}
+
+loadChannels();
+</script>
+</body>
+</html>

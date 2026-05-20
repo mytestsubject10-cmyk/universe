@@ -1,0 +1,17 @@
+# Secrets — never commit
+**/.env
+.env
+
+# Java / Maven build output
+**/target/
+*.jar
+
+# Backend runtime dirs
+**/backups/
+**/uploads/
+
+# OS / editor noise
+.DS_Store
+*.iml
+.idea/
+.vscode/

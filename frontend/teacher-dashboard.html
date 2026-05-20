@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Teacher Dashboard — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <!-- HERO -->
+      <section class="hero">
+        <div class="hero-inner">
+          <div>
+            <div class="hero-greeting" id="t-greeting">Today</div>
+            <h1 class="hero-title" id="t-welcome">Welcome back!</h1>
+            <p class="hero-subtitle" id="t-subtitle">Your teaching overview for today.</p>
+          </div>
+          <div class="hero-avg" id="pending-widget">
+            <div class="hero-avg-label">Pending Grades</div>
+            <div class="hero-avg-value" id="t-pending">—</div>
+            <div class="hero-avg-meta" id="t-pending-meta">No submission requests yet</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STAT TILES -->
+      <div class="grid grid-4" style="margin-bottom:28px;">
+        <div class="stat-tile">
+          <div class="stat-tile-icon primary">📚</div>
+          <div class="stat-tile-value" id="t-modules-count">—</div>
+          <div class="stat-tile-label">Modules teaching</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-icon info">🗓</div>
+          <div class="stat-tile-value" id="t-week-sessions">—</div>
+          <div class="stat-tile-label">Sessions this week</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-icon success">👥</div>
+          <div class="stat-tile-value" id="t-students-count">—</div>
+          <div class="stat-tile-label">Total students</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-icon gold">★</div>
+          <div class="stat-tile-value" id="t-sessions-today">—</div>
+          <div class="stat-tile-label">Sessions today</div>
+        </div>
+      </div>
+
+      <!-- Next-session CTA banner (only shows if there's a session soon) -->
+      <div id="t-cta-wrap"></div>
+
+      <!-- Two-column main grid -->
+      <div class="grid grid-2">
+        <div class="card card-pad-lg">
+          <div class="section-head" style="margin-bottom:8px;">
+            <div class="card-title" style="margin:0;">Today's Sessions</div>
+            <a href="timetable.html" class="card-link">Full timetable →</a>
+          </div>
+          <div id="t-today-sessions"><p class="text-muted text-sm">No sessions today.</p></div>
+        </div>
+
+        <div class="card card-pad-lg">
+          <div class="section-head" style="margin-bottom:8px;">
+            <div class="card-title" style="margin:0;">My Modules</div>
+            <a href="teacher-grades.html" class="card-link">Grade entry →</a>
+          </div>
+          <div id="t-modules-list"></div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Teacher Dashboard', 'TEACHER')) throw new Error('Auth failed');
+
+function minutesUntil(timeStr) {
+  // timeStr "HH:MM:SS" or "HH:MM"
+  const [h, m] = timeStr.split(':').map(Number);
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(h, m || 0, 0, 0);
+  return Math.round((target - now) / 60000);
+}
+
+async function loadTeacherDash() {
+  try {
+    const user = Session.getUser();
+    const firstName = (user.full_name || 'Teacher').split(' ').slice(-1)[0]; // last name for "Dr. X"
+    document.getElementById('t-greeting').textContent =
+      new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+    const [dash, tt] = await Promise.all([API.teacher.getDashboard(), API.timetable.getTeacher()]);
+
+    document.getElementById('t-welcome').textContent = `Hello, ${user.full_name.startsWith('Dr.') ? user.full_name : 'Dr. ' + firstName}.`;
+
+    // pending_grade_entries: null = admin hasn't opened grading yet → show "—"
+    //                        0   = request exists, all marks in → show "✓ All done"
+    //                        N   = N students still need final marks
+    const pendingEl   = document.getElementById('t-pending');
+    const pendingMeta = document.getElementById('t-pending-meta');
+    const pendingWidget = document.getElementById('pending-widget');
+    const pending = dash.pending_grade_entries;
+    const requestCount = dash.pending_request_count ?? 0;
+
+    if (pending === null || pending === undefined) {
+      // No submission request from admin yet — neutral state
+      pendingEl.textContent = '—';
+      pendingMeta.textContent = 'No submission requests yet';
+      pendingWidget.style.opacity = '0.6';
+    } else if (pending === 0 && requestCount === 0) {
+      // All requests are done
+      pendingEl.textContent = '✓';
+      pendingEl.style.color = '#16a34a';
+      pendingMeta.textContent = 'All grades submitted!';
+    } else {
+      // Active requests — show urgency
+      pendingEl.textContent = pending;
+      pendingEl.style.color = pending > 0 ? '#dc2626' : '#16a34a';
+      pendingMeta.textContent = requestCount === 1
+        ? `${pending} student${pending !== 1 ? 's' : ''} left · 1 module`
+        : `${pending} student${pending !== 1 ? 's' : ''} across ${requestCount} module${requestCount !== 1 ? 's' : ''}`;
+    }
+
+    document.getElementById('t-pending-meta').textContent =
+      `Across ${dash.modules.length} module${dash.modules.length !== 1 ? 's' : ''}`;
+
+    const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    const today = days[new Date().getDay()];
+    const todaySessions = tt.filter(s => s.day_of_week === today)
+      .sort((a,b) => a.start_time.localeCompare(b.start_time));
+
+    const totalStudents = (typeof dash.total_unique_students === 'number')
+      ? dash.total_unique_students
+      : dash.modules.reduce((s,m) => s + (m.student_count || 0), 0);
+    document.getElementById('t-modules-count').textContent = dash.modules.length;
+    document.getElementById('t-week-sessions').textContent = tt.length;
+    document.getElementById('t-students-count').textContent = totalStudents;
+    document.getElementById('t-sessions-today').textContent = todaySessions.length;
+
+    // Hero subtitle
+    const parts = [];
+    if (todaySessions.length) parts.push(`You have <strong>${todaySessions.length} session${todaySessions.length>1?'s':''}</strong> today`);
+    if (pending !== null && pending !== undefined && pending > 0) parts.push(`<strong>${pending} grade entr${pending>1?'ies':'y'}</strong> awaiting submission`);
+    let subtitleDefault = 'No sessions today — a good time to prep grades.';
+    if (pending === 0 && requestCount === 0 && dash.grade_submission_requests?.length) subtitleDefault = 'All grade submissions are complete. Great work!';
+    document.getElementById('t-subtitle').innerHTML = parts.length ? parts.join(' and ') + '.' : subtitleDefault;
+
+    // Next-session CTA — only if a session is starting within next 60 min and hasn't started
+    const upcoming = todaySessions.find(s => {
+      const mins = minutesUntil(s.start_time);
+      return mins >= 0 && mins <= 60;
+    });
+    if (upcoming) {
+      const mins = minutesUntil(upcoming.start_time);
+      document.getElementById('t-cta-wrap').innerHTML = `
+        <div class="cta-banner">
+          <div class="cta-banner-inner">
+            <div class="cta-banner-text">
+              <div class="cta-banner-title">Your next session starts in ${mins} minute${mins !== 1 ? 's' : ''}</div>
+              <div class="cta-banner-desc">${Utils.esc(upcoming.module_name)} · ${Utils.esc(upcoming.room_name)} · ${Utils.formatTime(upcoming.start_time)} → ${Utils.formatTime(upcoming.end_time)}. Start a QR code so students can check in.</div>
+            </div>
+            <a href="teacher-qr-session.html?slot=${upcoming.slot_id}" class="cta-banner-btn">▢▢ Start QR session →</a>
+          </div>
+        </div>`;
+    }
+
+    // Today's sessions — detect overlaps
+   function sessionsOverlap(a, b) {
+  // Parallel group sessions (different groups, same time) are intentional — not a conflict
+  if (a.group_id && b.group_id && a.group_id !== b.group_id) return false;
+  return a.start_time < b.end_time && b.start_time < a.end_time;
+}
+    const conflictSlots = new Set();
+    for (let i = 0; i < todaySessions.length; i++) {
+      for (let j = i + 1; j < todaySessions.length; j++) {
+        if (sessionsOverlap(todaySessions[i], todaySessions[j])) {
+          conflictSlots.add(todaySessions[i].slot_id);
+          conflictSlots.add(todaySessions[j].slot_id);
+        }
+      }
+    }
+
+    document.getElementById('t-today-sessions').innerHTML = todaySessions.length === 0
+      ? '<p class="text-muted text-sm" style="padding:24px 0;">No sessions today.</p>'
+      : todaySessions.map(s => {
+          const t = (s.session_type || '').toUpperCase();
+          const tagCls = t === 'LECTURE' ? 'tag-lecture' : t === 'TUTORIAL' ? 'tag-tutorial' : 'tag-lab';
+          const label = t.charAt(0) + t.slice(1).toLowerCase();
+          const isConflict = conflictSlots.has(s.slot_id);
+          return `
+            <div class="session-row${isConflict ? ' session-row-conflict' : ''}">
+              <div class="session-time">
+                <div class="start">${Utils.formatTime(s.start_time)}</div>
+                <div class="end">– ${Utils.formatTime(s.end_time)}</div>
+              </div>
+              <div class="session-body">
+                <div class="session-name">${Utils.esc(s.module_name)}${isConflict ? ' <span class="conflict-tag" title="This session overlaps with another session">⚠ Conflict</span>' : ''}</div>
+                <div class="session-meta">
+                  <span>${Utils.esc(s.room_name)}</span>
+                  <span class="session-meta-dot"></span>
+                  <span class="tag ${tagCls}">${label}</span>
+                </div>
+              </div>
+              <a href="teacher-qr-session.html?slot=${s.slot_id}" class="btn-outline primary sm">Start QR →</a>
+            </div>`;
+        }).join('');
+
+    // My modules — dedupe by module_id as a safety net in case the backend
+    // returns the same module multiple times (e.g. one row per session_type
+    // in module_teachers, or duplicate timetable slots). Keep the first
+    // occurrence that has a section_name set.
+    const seen = new Map();
+    (dash.modules || []).forEach(m => {
+      const id = m.module_id;
+      const prev = seen.get(id);
+      if (!prev || (!prev.section_name && m.section_name)) seen.set(id, m);
+    });
+    const uniqueModules = [...seen.values()];
+
+    document.getElementById('t-modules-list').innerHTML = uniqueModules.map(m => {
+      return `
+        <div class="module-row">
+          <div class="module-row-head">
+            <div>
+              <div class="module-row-name">${Utils.esc(m.name)}</div>
+              <div class="module-row-section">${Utils.esc(m.section_name || '—')} · ${m.student_count} student${m.student_count !== 1 ? 's' : ''}</div>
+            </div>
+            <a href="teacher-grades.html?module=${m.module_id}" class="btn-outline primary sm">Grades →</a>
+          </div>
+        </div>`;
+    }).join('') || '<p class="text-muted text-sm">No modules assigned.</p>';
+
+    // Keep stat tile honest too — count unique modules, not raw response length.
+    document.getElementById('t-modules-count').textContent = uniqueModules.length;
+
+  } catch(e) {
+    console.error(e);
+    Utils.toast('Failed to load dashboard.', 'error');
+  }
+}
+loadTeacherDash();
+</script>
+</body>
+</html>

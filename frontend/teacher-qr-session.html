@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QR Attendance Session — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+  <style>
+    .current-session-card {
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: white; border-radius: var(--radius-md);
+      padding: 20px 22px; position: relative; overflow: hidden;
+      margin-bottom: 20px;
+    }
+    .current-session-card::before {
+      content: ''; position: absolute;
+      width: 140px; height: 140px; border-radius: 50%;
+      background: rgba(255,255,255,0.08);
+      top: -40px; right: -40px;
+    }
+    .current-session-label {
+      font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase;
+      opacity: 0.8; margin-bottom: 6px; position: relative;
+    }
+    .current-session-name {
+      font-family: var(--font-serif); font-size: 1.5rem; line-height: 1.15;
+      position: relative; margin-bottom: 4px;
+    }
+    .current-session-meta {
+      font-size: 0.88rem; opacity: 0.9; position: relative;
+    }
+    .session-switcher {
+      display: inline-flex; align-items: center; gap: 6px;
+      margin-top: 12px; padding: 6px 12px;
+      background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.25);
+      color: white; border-radius: 8px; font-size: 0.78rem; cursor: pointer;
+      position: relative; transition: background .15s;
+    }
+    .session-switcher:hover { background: rgba(255,255,255,0.25); }
+    .no-session-card {
+      background: var(--secondary-light);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius-md);
+      padding: 32px 24px;
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    /* Manual session picker (hidden by default) */
+    .manual-pick {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-md); padding: 18px; margin-bottom: 20px;
+    }
+
+    /* ── Scannable QR display ───────────────────────────────────
+       Replaces the old text-token rendering. The QR rotates every
+       ROTATE_MS milliseconds; the thin progress bar at the bottom
+       drains to zero between rotations so students can see at a
+       glance that the code is short-lived. */
+    .qr-square {
+      display: inline-block;
+      padding: 14px;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.08);
+      line-height: 0;             /* prevent the canvas baseline gap */
+    }
+    .qr-square canvas, .qr-square img {
+      display: block;
+      width: 256px; height: 256px;
+      image-rendering: pixelated; /* keep edges crisp at any zoom */
+    }
+    .qr-square-wrap {
+      display: flex; flex-direction: column; align-items: center;
+      gap: 12px; padding: 18px 8px;
+    }
+    .qr-progress {
+      width: 256px; height: 4px; border-radius: 2px;
+      background: var(--secondary-light); overflow: hidden;
+      margin-top: -4px;
+    }
+    .qr-progress-bar {
+      height: 100%; background: var(--primary);
+      width: 100%;
+      /* width is animated from JS so we never trust a CSS transition
+         that might desynchronise from the actual rotation timer. */
+    }
+    .qr-rotating-hint {
+      font-size: 0.78rem; color: var(--text-muted);
+      display: flex; align-items: center; gap: 6px;
+    }
+    .qr-rotating-hint .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #22c55e;
+      animation: qrPulse 1.2s ease-in-out infinite;
+    }
+    @keyframes qrPulse {
+      0%, 100% { opacity: 1;   transform: scale(1);   }
+      50%      { opacity: 0.4; transform: scale(0.8); }
+    }
+  </style>
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="grid grid-2">
+        <div>
+          <!-- Current session card (auto-detected) -->
+          <div id="session-host"></div>
+
+          <!-- Manual session picker (shown only when toggled or no current session) -->
+          <div class="manual-pick hidden" id="manual-pick">
+            <div class="card-title" style="font-size:1rem;">Pick a different session</div>
+            <select class="form-control" id="slot-select" onchange="onManualPick()">
+              <option value="">Select session…</option>
+            </select>
+          </div>
+
+          <div class="card">
+            <div class="card-title">QR Code</div>
+            <div class="qr-wrapper" id="qr-display">
+              <div style="opacity:0.4;font-size:2rem;">📷</div>
+              <p class="text-muted text-sm">Generate a QR code to start taking attendance.</p>
+            </div>
+            <button class="btn-primary mt-2" id="gen-btn" onclick="generateQR()" disabled>🎯 Generate QR Code</button>
+            <button class="btn-outline muted mt-2" id="stop-btn" onclick="stopRotation()" style="display:none;">⏸ Stop</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <!--
+            Buttons sit on the SAME ROW as the title so they don't drift to
+            the bottom of the card when the present list is empty. The list
+            below them gets a min-height so the layout stays stable as rows
+            stream in.
+          -->
+          <div class="flex justify-between items-center mb-3" style="flex-wrap:wrap; gap:10px;">
+            <div class="card-title" style="margin:0;">
+              Present Students
+              <span class="badge badge-muted" id="present-count">0</span>
+            </div>
+            <div class="flex gap-2" style="flex-wrap:wrap;">
+              <button class="btn-outline primary sm" onclick="openManualMark()">+ Mark Manually</button>
+              <button class="btn-outline muted sm" onclick="exportAttendance('csv')">⬇ Export CSV</button>
+              <button class="btn-outline muted sm" onclick="exportAttendance('pdf')">⬇ Export PDF</button>
+            </div>
+          </div>
+          <div id="present-list" style="min-height:200px;">
+            <p class="text-muted text-sm text-center" style="padding:32px;">No attendance recorded yet.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Manual mark modal -->
+      <div class="modal-overlay" id="manual-modal" onclick="if(event.target.id==='manual-modal')closeManualMark()">
+        <div class="modal" onclick="event.stopPropagation()" style="max-width:560px;position:relative;">
+          <button onclick="closeManualMark()" aria-label="Close" title="Close"
+                  style="position:absolute;top:16px;right:18px;background:var(--secondary-light);color:var(--text-muted);border:none;width:32px;height:32px;border-radius:50%;cursor:pointer;font-size:1.1rem;display:flex;align-items:center;justify-content:center;">✕</button>
+          <div class="modal-title">Mark a Student Manually</div>
+          <p class="text-muted text-sm" style="margin-top:-12px;margin-bottom:16px;">
+            Search any enrolled student of this module. If they belong to a different group
+            than the one scheduled for this session, they'll be marked as
+            <strong style="color:var(--primary);">EARLY</strong> or
+            <strong style="color:var(--primary);">LATE</strong> automatically.
+          </p>
+          <div class="form-group">
+            <label>Search by name or student ID</label>
+            <input type="text" class="form-control" id="manual-search"
+                   placeholder="Start typing a name…" oninput="filterManualList(this.value)">
+          </div>
+          <div id="manual-student-list" style="max-height:320px;overflow-y:auto;border-top:1px solid var(--border-soft);padding-top:8px;">
+            <p class="text-muted text-sm" style="text-align:center;padding:20px;">Loading enrolled students…</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<!--
+  qrcodejs renders a real scannable QR square from a string. We use the same
+  CDN host the rest of the app already relies on for jspdf (cdnjs).
+  If the CDN is unreachable we fall back to a server-side image endpoint
+  via api.qrserver.com — handled in generateQR().
+-->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('QR Attendance Session', 'TEACHER')) throw new Error('Auth failed');
+
+const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+let _allSlots    = [];     // teacher's full timetable
+let _selectedSlot = null;  // currently chosen slot (object)
+let _qrTimer     = null;   // rotation interval (renews the token every ROTATE_MS)
+let _qrTick      = null;   // 1Hz tick driving the progress bar
+let _presentTimer = null;  // polls /sessions/{id}/attendance every PRESENT_POLL_MS
+let _rotateDeadline = null; // when the *currently displayed* QR will be rotated
+let _expiryTime  = null;
+let _sessionId   = null;   // ActivitySession id once a QR has been generated
+                           // — drives the "Present Students" poll
+let _moduleStudents = [];  // for manual marking
+let _markedIds   = new Set();
+
+// How often we silently rotate the QR token. The backend matches this with a
+// 15s lifetime (10s rotation + 5s grace), so by the time a student photographs
+// the screen and sends the image to a friend, the code their friend tries to
+// use is already invalid.
+const ROTATE_MS       = 10_000;
+// Faster poll for the "Present Students" panel so a fresh scan appears in
+// ~3s rather than waiting for the next QR rotation. It's a cheap GET so the
+// extra rate is fine.
+const PRESENT_POLL_MS = 3_000;
+
+// ────────────────────────────────────────────────────────
+// Init: load timetable, auto-detect current/next session
+// ────────────────────────────────────────────────────────
+async function init() {
+  try {
+    _allSlots = await API.timetable.getTeacher();
+  } catch(e) {
+    Utils.toast('Failed to load timetable.', 'error');
+    return;
+  }
+
+  // Populate hidden manual picker
+  const sel = document.getElementById('slot-select');
+  _allSlots
+    .slice()
+    .sort((a,b) => (DAYS.indexOf(a.day_of_week) - DAYS.indexOf(b.day_of_week)) || a.start_time.localeCompare(b.start_time))
+    .forEach(s => {
+      const o = document.createElement('option');
+      o.value = s.slot_id;
+      o.textContent = `${s.module_name} — ${s.day_of_week} ${Utils.formatTime(s.start_time)} (${s.session_type})`;
+      sel.appendChild(o);
+    });
+
+  // Pick: URL ?slot=… → auto-detect → none
+  const urlSlot = new URLSearchParams(location.search).get('slot');
+  let target = null;
+  if (urlSlot) target = _allSlots.find(s => String(s.slot_id) === String(urlSlot));
+  if (!target) target = detectCurrentOrNextSession(_allSlots);
+
+  if (target) {
+    selectSlot(target);
+  } else {
+    renderNoSession();
+  }
+}
+
+// Logic: prefer a session happening RIGHT NOW; otherwise the next one today;
+// otherwise the soonest session in the coming days.
+function detectCurrentOrNextSession(slots) {
+  const now = new Date();
+  const today = DAYS[now.getDay()];
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  const toMin = (t) => {
+    const [h, m] = t.split(':').map(Number);
+    return h * 60 + (m || 0);
+  };
+
+  // 1) Live session — currently in progress
+  const live = slots.find(s =>
+    s.day_of_week === today &&
+    nowMinutes >= toMin(s.start_time) - 10 && // include 10-min grace before start
+    nowMinutes <= toMin(s.end_time)
+  );
+  if (live) return live;
+
+  // 2) Next session today
+  const upcomingToday = slots
+    .filter(s => s.day_of_week === today && toMin(s.start_time) > nowMinutes)
+    .sort((a,b) => toMin(a.start_time) - toMin(b.start_time));
+  if (upcomingToday[0]) return upcomingToday[0];
+
+  // 3) First session on a later day this week
+  const todayIdx = DAYS.indexOf(today);
+  for (let offset = 1; offset <= 7; offset++) {
+    const day = DAYS[(todayIdx + offset) % 7];
+    const onDay = slots
+      .filter(s => s.day_of_week === day)
+      .sort((a,b) => toMin(a.start_time) - toMin(b.start_time));
+    if (onDay[0]) return onDay[0];
+  }
+  return null;
+}
+
+// ────────────────────────────────────────────────────────
+// Rendering: current session card vs. "no session" state
+// ────────────────────────────────────────────────────────
+function selectSlot(s) {
+  // If the teacher switches session while a rotation is live, kill the old
+  // rotation so we don't keep minting tokens for the previous slot in the
+  // background.
+  stopRotation();
+
+  _selectedSlot = s;
+  renderCurrentSession(s);
+  document.getElementById('gen-btn').disabled = false;
+
+  // Sync the hidden picker so manual switching works
+  document.getElementById('slot-select').value = s.slot_id;
+
+  // Hide manual picker after a selection
+  document.getElementById('manual-pick').classList.add('hidden');
+
+  // Update URL
+  const url = new URL(window.location);
+  url.searchParams.set('slot', s.slot_id);
+  window.history.replaceState({}, '', url);
+
+  // Preload module students for manual marking
+  loadModuleStudents(s);
+}
+
+function renderCurrentSession(s) {
+  const now = new Date();
+  const today = DAYS[now.getDay()];
+  const isLive = s.day_of_week === today &&
+    toMinutes(s.start_time) - 10 <= now.getHours() * 60 + now.getMinutes() &&
+    toMinutes(s.end_time) >= now.getHours() * 60 + now.getMinutes();
+  const label = isLive ? 'Current session · live now' :
+    (s.day_of_week === today ? 'Next session today' : `Upcoming · ${s.day_of_week}`);
+
+  document.getElementById('session-host').innerHTML = `
+    <div class="current-session-card">
+      <div class="current-session-label">${label}</div>
+      <div class="current-session-name">${Utils.esc(s.module_name)}</div>
+      <div class="current-session-meta">
+        ${Utils.esc(s.room_name || 'TBD')} ·
+        ${Utils.formatTime(s.start_time)} → ${Utils.formatTime(s.end_time)} ·
+        ${Utils.esc(s.session_type || '')} ${s.section_name ? '· ' + Utils.esc(s.section_name) : ''}
+      </div>
+      <button class="session-switcher" onclick="toggleManualPick()">
+        🔄 Switch to a different session
+      </button>
+    </div>`;
+}
+
+function renderNoSession() {
+  document.getElementById('session-host').innerHTML = `
+    <div class="no-session-card">
+      <div style="font-size:2rem;margin-bottom:8px;">🗓</div>
+      <div class="fw-600 text-primary" style="margin-bottom:4px;">No sessions in your timetable</div>
+      <p class="text-muted text-sm">You can still pick a session manually below.</p>
+    </div>`;
+  // Always show the manual picker when there's nothing to auto-pick
+  document.getElementById('manual-pick').classList.remove('hidden');
+}
+
+function toggleManualPick() {
+  document.getElementById('manual-pick').classList.toggle('hidden');
+}
+
+function onManualPick() {
+  const slotId = document.getElementById('slot-select').value;
+  if (!slotId) return;
+  const slot = _allSlots.find(s => String(s.slot_id) === String(slotId));
+  if (slot) selectSlot(slot);
+}
+
+function toMinutes(t) {
+  const [h, m] = t.split(':').map(Number);
+  return h * 60 + (m || 0);
+}
+
+// ────────────────────────────────────────────────────────
+// QR generation — rotating scannable square
+// ────────────────────────────────────────────────────────
+// Flow:
+//   1. generateQR()  – fetches a fresh token, paints the QR square, then
+//      schedules rotateQR() to run every ROTATE_MS milliseconds and a
+//      1-second tick that drains the progress bar visually.
+//   2. rotateQR()    – silently fetches the next token and replaces the
+//      QR image in place, so the screen never goes blank between codes.
+//   3. stopRotation()– teacher hits "Stop" and the session ends.
+//
+// We pick the renderer at runtime: if the qrcodejs CDN is reachable, we use
+// it client-side (instant, offline-tolerant); otherwise we fall back to an
+// <img> served by api.qrserver.com so the page is still useful behind a
+// strict firewall.
+
+async function generateQR() {
+  if (!_selectedSlot) { Utils.toast('Please select a session first.','warning'); return; }
+  stopRotation();   // belt-and-braces — clear any prior interval before starting
+  try {
+    const data = await API.attendance.generateQR(_selectedSlot.slot_id);
+    paintQR(data.qr_token);
+    _rotateDeadline = Date.now() + ROTATE_MS;
+    _expiryTime     = new Date(data.qr_expiry);
+    // The "Present Students" column polls this session — keep its id around.
+    _sessionId = data.session_id;
+
+    _qrTimer = setInterval(rotateQR, ROTATE_MS);
+    _qrTick  = setInterval(tickProgress, 250);
+    _presentTimer = setInterval(refreshPresentList, PRESENT_POLL_MS);
+
+    document.getElementById('gen-btn').style.display  = 'none';
+    document.getElementById('stop-btn').style.display = '';
+
+    // Initial fetch of who's already been marked — covers the case where
+    // the teacher reloads the page mid-session and previously-scanned
+    // students should immediately reappear.
+    refreshPresentList();
+  } catch (e) {
+    Utils.toast('Failed to generate QR code.', 'error');
+  }
+}
+
+async function rotateQR() {
+  // Called every ROTATE_MS while a session is active. Fetches the next
+  // token; if the network blips we keep the *current* code on screen until
+  // the next rotation succeeds — better than blanking the projector.
+  if (!_selectedSlot) return;
+  try {
+    const data = await API.attendance.generateQR(_selectedSlot.slot_id);
+    paintQR(data.qr_token);
+    _rotateDeadline = Date.now() + ROTATE_MS;
+    _expiryTime     = new Date(data.qr_expiry);
+    _sessionId      = data.session_id;
+  } catch (e) {
+    // Don't toast on every failed rotation — the projector would be a
+    // wall of red. A quiet console warning is plenty.
+    console.warn('QR rotation failed, keeping previous code on screen.', e);
+  }
+}
+
+function stopRotation() {
+  // No-op when nothing was actually rotating. That makes this function safe
+  // to call defensively from selectSlot() / generateQR() without trashing
+  // the initial "Generate a QR code…" placeholder on page load.
+  const wasRunning = !!_qrTimer;
+  if (_qrTimer)      { clearInterval(_qrTimer);      _qrTimer      = null; }
+  if (_qrTick)       { clearInterval(_qrTick);       _qrTick       = null; }
+  if (_presentTimer) { clearInterval(_presentTimer); _presentTimer = null; }
+  _rotateDeadline = null;
+  _expiryTime     = null;
+  _sessionId      = null;
+
+  if (wasRunning) {
+    document.getElementById('qr-display').innerHTML = `
+      <div style="opacity:0.4;font-size:2rem;">📷</div>
+      <p class="text-muted text-sm">QR session stopped. Generate a new code to resume.</p>`;
+    // Also clear the present-students column — those scans belonged to
+    // the now-finished session, not whatever session comes next.
+    resetPresentList();
+  }
+  document.getElementById('gen-btn').style.display  = '';
+  document.getElementById('stop-btn').style.display = 'none';
+}
+
+function paintQR(token) {
+  // The DOM container we paint into. We blow it away and rebuild it on
+  // every rotation so that qrcodejs has a clean <div> to attach a fresh
+  // canvas to (it doesn't clear its previous output on its own).
+  const host = document.getElementById('qr-display');
+  host.innerHTML = `
+    <p class="text-muted text-xs" style="margin:0 0 10px;">
+      Show this on the projector — students scan with their phone camera
+    </p>
+    <div class="qr-square-wrap">
+      <div class="qr-square" id="qr-square"></div>
+      <div class="qr-progress" aria-hidden="true">
+        <div class="qr-progress-bar" id="qr-progress-bar"></div>
+      </div>
+      <div class="qr-rotating-hint">
+        <span class="dot"></span>
+        <span>Rotates every ${ROTATE_MS / 1000}s — a screenshot expires almost immediately</span>
+      </div>
+    </div>`;
+
+  const slot = document.getElementById('qr-square');
+
+  if (window.QRCode) {
+    // Preferred path: client-side rendering with qrcodejs.
+    try {
+      new QRCode(slot, {
+        text: token,
+        width: 256, height: 256,
+        correctLevel: QRCode.CorrectLevel.M,   // M handles small camera blur
+      });
+      return;
+    } catch (e) {
+      console.warn('qrcodejs failed, falling back to image service.', e);
+    }
+  }
+
+  // Fallback: a remotely-rendered PNG. Works even if the CDN is blocked
+  // (e.g. by a strict campus proxy that allows api.qrserver.com but not
+  // cdnjs). Token is short and URL-safe (UUID), so plain encoding is fine.
+  const img = new Image();
+  img.width = 256; img.height = 256;
+  img.alt = 'QR code';
+  img.src = 'https://api.qrserver.com/v1/create-qr-code/'
+          + '?size=256x256&margin=0&ecc=M&data=' + encodeURIComponent(token);
+  slot.appendChild(img);
+}
+
+function tickProgress() {
+  // Drain the progress bar from 100% → 0% over ROTATE_MS. Recomputed every
+  // tick (rather than via a CSS transition) so it stays accurate even when
+  // the browser tab is briefly throttled in the background.
+  const bar = document.getElementById('qr-progress-bar');
+  if (!bar || !_rotateDeadline) return;
+  const remaining = Math.max(0, _rotateDeadline - Date.now());
+  bar.style.width = (100 * remaining / ROTATE_MS).toFixed(1) + '%';
+}
+
+// ────────────────────────────────────────────────────────
+// "Present Students" panel — real attendance, polled from server
+// ────────────────────────────────────────────────────────
+// The backend records one Attendance row per student each time they scan
+// the QR (or are marked manually). We poll /sessions/{id}/attendance once
+// per rotation (every ROTATE_MS) and rebuild the list from scratch.
+// `_markedIds` is kept in sync so the "Mark Manually" modal correctly
+// flips Mark → Marked for students who scanned themselves in.
+
+async function refreshPresentList() {
+  if (!_sessionId) return;
+  try {
+    const rows = await API.attendance.getSessionAttendance(_sessionId);
+    renderPresentList(rows || []);
+  } catch (e) {
+    // Silent — same reasoning as the rotation poller. A failed poll just
+    // means the list stays as it was until the next successful poll.
+    console.warn('Attendance refresh failed:', e);
+  }
+}
+
+function renderPresentList(rows) {
+  // Keep only the statuses that count as "they showed up". Absences are
+  // generated by the finalizer once the session ends, not while it's live.
+  const PRESENT_STATUSES = new Set(['PRESENT', 'LATE', 'EARLY', 'UNMARKED_PRESENT']);
+  const visible = (rows || []).filter(r => PRESENT_STATUSES.has(r.status));
+
+  // Rebuild _markedIds from the server so the manual-mark modal stays
+  // honest after a page reload or cross-tab change.
+  _markedIds = new Set();
+  visible.forEach(r => {
+    const sid = r.student && (r.student.user_id ?? r.student.userId);
+    if (sid != null) _markedIds.add(sid);
+  });
+
+  const list = document.getElementById('present-list');
+  if (visible.length === 0) {
+    list.innerHTML = `
+      <p class="text-muted text-sm text-center" style="padding:32px;">
+        No attendance recorded yet.
+      </p>`;
+    document.getElementById('present-count').textContent = '0';
+    return;
+  }
+
+  const badgeMap = {
+    PRESENT:          'badge-success',
+    UNMARKED_PRESENT: 'badge-success',
+    EARLY:            'badge-info',
+    LATE:             'badge-warning'
+  };
+  // Most recent first.
+  const sorted = visible.slice().sort((a, b) => {
+    const ta = a.marked_at ? Date.parse(a.marked_at) : 0;
+    const tb = b.marked_at ? Date.parse(b.marked_at) : 0;
+    return tb - ta;
+  });
+
+  list.innerHTML = sorted.map(r => {
+    const name   = (r.student && (r.student.full_name || r.student.username)) || 'Unknown';
+    const status = r.status || 'PRESENT';
+    const cls    = badgeMap[status] || 'badge-muted';
+    // marked_by is the user id of the actor; if it matches the student we
+    // know they self-scanned, otherwise a teacher / admin marked them.
+    const studentId = r.student && (r.student.user_id ?? r.student.userId);
+    const selfScanned = r.marked_by != null && studentId != null && r.marked_by === studentId;
+    const method = selfScanned ? 'qr' : 'manual';
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;border-bottom:1px solid var(--border-soft);">
+        <div>
+          <span class="fw-600 text-sm">${Utils.esc(name)}</span>
+          <span class="text-xs text-muted" style="margin-left:6px;">(${method})</span>
+        </div>
+        <span class="badge ${cls} text-xs">${Utils.esc(status)}</span>
+      </div>`;
+  }).join('');
+
+  document.getElementById('present-count').textContent = String(visible.length);
+}
+
+function resetPresentList() {
+  _markedIds = new Set();
+  document.getElementById('present-list').innerHTML = `
+    <p class="text-muted text-sm text-center" style="padding:32px;">
+      No attendance recorded yet.
+    </p>`;
+  document.getElementById('present-count').textContent = '0';
+}
+
+// Used by the manual-mark modal: optimistic append + count bump, then the
+// next refreshPresentList() poll will reconcile against server truth.
+function addPresentRow({ name, status = 'PRESENT', method = 'qr', group = null }) {
+  const list = document.getElementById('present-list');
+  // Wipe the "No attendance recorded yet." placeholder if it's still showing.
+  if (list.querySelector('p')) list.innerHTML = '';
+  const badgeMap = {
+    PRESENT: 'badge-success',
+    EARLY:   'badge-info',
+    LATE:    'badge-warning'
+  };
+  const div = document.createElement('div');
+  div.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:10px;border-bottom:1px solid var(--border-soft);';
+  div.innerHTML = `
+    <div>
+      <span class="fw-600 text-sm">${Utils.esc(name)}</span>
+      ${group ? `<span class="text-xs text-muted" style="margin-left:6px;">${Utils.esc(group)}</span>` : ''}
+      <span class="text-xs text-muted" style="margin-left:6px;">(${method})</span>
+    </div>
+    <span class="badge ${badgeMap[status] || 'badge-muted'} text-xs">${status}</span>`;
+  list.prepend(div);
+  document.getElementById('present-count').textContent =
+    list.querySelectorAll(':scope > div').length;
+}
+
+// ────────────────────────────────────────────────────────
+// Manual marking (full enrolled list, early/late inference)
+// ────────────────────────────────────────────────────────
+async function loadModuleStudents(slot) {
+  // Hit /api/modules/{moduleId}/students directly via _get / fetch so this
+  // works even when an older api.js is still cached and doesn't have the
+  // API.modules.getStudents wrapper. We try the API wrapper first (for
+  // consistency with the rest of the app), then fall back to a raw fetch.
+  const moduleId = slot.module_id;
+  _moduleStudents = [];
+  const base = (window._ENV?.BACKEND ?? 'http://localhost:8080') + '/api';
+  const session = (typeof Session !== 'undefined' && Session.get) ? Session.get() : null;
+  const token   = session?.token;
+
+  try {
+    // 1. Preferred wrappers (any one of these works on a recent build).
+    if (API.modules && typeof API.modules.getStudents === 'function') {
+      _moduleStudents = await API.modules.getStudents(moduleId);
+      return;
+    }
+    if (API.courses && typeof API.courses.getStudents === 'function') {
+      _moduleStudents = await API.courses.getStudents(moduleId);
+      return;
+    }
+    // 2. Raw fetch — no api.js update needed.
+    const res = await fetch(`${base}/modules/${moduleId}/students`, {
+      headers: token ? { 'Authorization': 'Bearer ' + token } : {}
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    _moduleStudents = await res.json();
+  } catch (e) {
+    // Backend may not yet expose the roster endpoint — fail soft so the
+    // page keeps working for QR-only attendance. Manual marking will be
+    // disabled but the toast tells the teacher exactly why.
+    console.warn('Could not load full module roster:', e.message);
+    Utils.toast('Roster unavailable — manual marking won’t list students.','warning');
+  }
+}
+
+function openManualMark() {
+  if (!_selectedSlot) { Utils.toast('Pick a session first.','warning'); return; }
+  document.getElementById('manual-search').value = '';
+  renderManualList(_moduleStudents);
+  document.getElementById('manual-modal').classList.add('open');
+  setTimeout(() => document.getElementById('manual-search').focus(), 50);
+}
+function closeManualMark() {
+  document.getElementById('manual-modal').classList.remove('open');
+}
+
+function filterManualList(q) {
+  const lc = (q || '').toLowerCase();
+  const list = !lc ? _moduleStudents :
+    _moduleStudents.filter(s =>
+      (s.full_name || s.name || '').toLowerCase().includes(lc) ||
+      (s.student_id_number || '').toString().toLowerCase().includes(lc)
+    );
+  renderManualList(list);
+}
+
+function renderManualList(students) {
+  const host = document.getElementById('manual-student-list');
+  if (!students || !students.length) {
+    host.innerHTML = `
+      <p class="text-muted text-sm" style="text-align:center;padding:20px;">
+        No students found. (If this list looks empty, the backend roster endpoint may not be exposed yet.)
+      </p>`;
+    return;
+  }
+  // For each student we compute the expected status:
+  //  - PRESENT if their group is the one scheduled in this slot
+  //  - EARLY   if their assigned slot for this module comes AFTER this one (they came early)
+  //  - LATE    if their assigned slot comes BEFORE this one (they came late)
+  host.innerHTML = students.map(s => {
+    const sid = s.user_id || s.student_id;
+    const already = _markedIds.has(sid);
+    const inferred = inferStatusForStudent(s);
+    const badgeCls = inferred === 'PRESENT' ? 'badge-success'
+                   : inferred === 'EARLY'   ? 'badge-info'
+                   : inferred === 'LATE'    ? 'badge-warning' : 'badge-muted';
+    return `
+      <div class="flex justify-between items-center"
+           style="padding:10px 8px;border-bottom:1px solid var(--border-soft);">
+        <div>
+          <div class="fw-600 text-sm">${Utils.esc(s.full_name || s.name || 'Unknown')}</div>
+          <div class="text-xs text-muted">
+            ${s.student_id_number ? Utils.esc(s.student_id_number) + ' · ' : ''}
+            ${s.group_name ? 'Group ' + Utils.esc(s.group_name) : ''}
+          </div>
+        </div>
+        <div class="flex items-center gap-1">
+          <span class="badge ${badgeCls} text-xs">${inferred}</span>
+          ${already
+            ? '<button class="btn-outline muted sm" disabled>Marked</button>'
+            : `<button class="btn-primary sm auto-w" onclick="markStudent(${sid}, '${inferred}', '${Utils.esc(s.full_name || s.name || '')}', '${Utils.esc(s.group_name || '')}')">Mark</button>`}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+// Decide EARLY / PRESENT / LATE based on the student's assigned group vs. this slot.
+// Pure-frontend heuristic — works with whatever group_name/section the roster
+// endpoint returns. If the data is missing we just say PRESENT.
+function inferStatusForStudent(s) {
+  if (!_selectedSlot) return 'PRESENT';
+  const studentGroup = (s.group_name || s.group || '').toString().toLowerCase();
+  const slotGroup    = (_selectedSlot.group_name || _selectedSlot.section_name || '').toString().toLowerCase();
+  if (!studentGroup || !slotGroup) return 'PRESENT';
+  if (studentGroup === slotGroup) return 'PRESENT';
+
+  // The student's group has its OWN session for this module — find it.
+  const sameModuleSlots = _allSlots.filter(x =>
+    String(x.module_id) === String(_selectedSlot.module_id) &&
+    String(x.session_type || '') === String(_selectedSlot.session_type || '')
+  );
+  const theirSlot = sameModuleSlots.find(x =>
+    (x.group_name || x.section_name || '').toString().toLowerCase() === studentGroup
+  );
+  if (!theirSlot) return 'PRESENT'; // fall back
+
+  // Compare in week-minute terms so cross-day comparisons make sense
+  const wk = (s) => DAYS.indexOf(s.day_of_week) * 1440 + toMinutes(s.start_time);
+  return wk(theirSlot) > wk(_selectedSlot) ? 'EARLY' : 'LATE';
+}
+
+async function markStudent(studentId, status, fullName, group) {
+  if (_markedIds.has(studentId)) return;
+  _markedIds.add(studentId);
+  addPresentRow({ name: fullName, status, method: 'manual', group });
+  try {
+    if (API.attendance && typeof API.attendance.markManual === 'function') {
+      await API.attendance.markManual({
+        slot_id: _selectedSlot.slot_id,
+        user_id: studentId,
+        status
+      });
+    }
+    Utils.toast(`${fullName} marked ${status}.`, 'success');
+  } catch(e) {
+    Utils.toast('Could not save mark on server: ' + e.message, 'warning');
+  }
+  // Re-render the modal list so the button flips to "Marked"
+  filterManualList(document.getElementById('manual-search').value);
+}
+
+// ────────────────────────────────────────────────────────
+// Export attendance
+// ────────────────────────────────────────────────────────
+function collectAttendanceRows() {
+  const rows = [];
+  document.querySelectorAll('#present-list > div').forEach(div => {
+    const name = div.querySelector('.fw-600')?.textContent?.trim() || '';
+    const status = div.querySelector('.badge')?.textContent?.trim() || '';
+    rows.push({ name, status });
+  });
+  return rows;
+}
+
+function exportAttendance(format) {
+  if (!_selectedSlot) { Utils.toast('No session selected.', 'warning'); return; }
+  const rows = collectAttendanceRows();
+  if (!rows.length) { Utils.toast('No attendance recorded yet.', 'warning'); return; }
+
+  const session = _selectedSlot;
+  const dateStr = new Date().toLocaleDateString();
+  const filenameBase = `attendance_${(session.module_name || 'module').replace(/[^a-z0-9]/gi, '_')}_${new Date().toISOString().slice(0,10)}`;
+
+  if (format === 'csv') {
+    const header = 'Name,Status,Module,Day,Start,End,Room\n';
+    const csv = header + rows.map(r =>
+      [r.name, r.status, session.module_name, session.day_of_week, session.start_time, session.end_time, session.room_name]
+        .map(v => `"${(v || '').toString().replace(/"/g, '""')}"`).join(',')
+    ).join('\n');
+    downloadBlob(csv, filenameBase + '.csv', 'text/csv;charset=utf-8;');
+    Utils.toast('CSV downloaded.', 'success');
+    if (API.exports && API.exports.log) API.exports.log('attendance_session', 'csv').catch(() => {});
+    return;
+  }
+
+  if (format === 'pdf') {
+    // Use a printable HTML window — works without adding a PDF library.
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<title>${session.module_name} — Attendance</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 32px; color: #2c2018; }
+  h1 { color: #761C39; margin-bottom: 4px; font-size: 22px; }
+  .meta { color: #777; margin-bottom: 20px; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { background: #761C39; color: white; text-align: left; padding: 10px 12px; font-size: 13px; }
+  td { padding: 9px 12px; border-bottom: 1px solid #eee; font-size: 13px; }
+  .b-PRESENT { color: #2e7d32; font-weight: 600; }
+  .b-EARLY   { color: #1565c0; font-weight: 600; }
+  .b-LATE    { color: #c2410c; font-weight: 600; }
+  .b-ABSENT  { color: #c62828; font-weight: 600; }
+</style></head><body>
+<h1>${escape_(session.module_name)} — Attendance</h1>
+<div class="meta">
+  ${escape_(session.session_type || '')} · ${escape_(session.day_of_week)}
+  ${escape_(session.start_time)}–${escape_(session.end_time)} ·
+  Room ${escape_(session.room_name || 'TBD')} ·
+  Generated ${escape_(dateStr)}
+</div>
+<table>
+  <thead><tr><th>#</th><th>Name</th><th>Status</th></tr></thead>
+  <tbody>
+    ${rows.map((r,i) => `<tr><td>${i+1}</td><td>${escape_(r.name)}</td><td class="b-${escape_(r.status)}">${escape_(r.status)}</td></tr>`).join('')}
+  </tbody>
+</table>
+<script>window.onload=()=>setTimeout(()=>window.print(),200);<\/script>
+</body></html>`;
+    const w = window.open('', '_blank');
+    if (!w) { Utils.toast('Pop-up blocked. Allow pop-ups to export PDF.', 'error'); return; }
+    w.document.write(html);
+    w.document.close();
+    Utils.toast('Print dialog opened. Save as PDF from there.', 'success');
+    if (API.exports && API.exports.log) API.exports.log('attendance_session', 'pdf').catch(() => {});
+    return;
+  }
+}
+
+function downloadBlob(text, filename, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+function escape_(s) {
+  return (s == null ? '' : String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+init();
+</script>
+</body>
+</html>

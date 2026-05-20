@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Announcements — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <!-- ─────────── TEACHER VIEW ─────────── -->
+      <div id="teacher-layout" style="display:none;">
+        <div class="grid grid-2" style="gap:24px;align-items:start;">
+          <!-- Composer -->
+          <div>
+            <div class="card mb-3">
+              <div class="card-title">Create Announcement</div>
+
+              <div class="form-group">
+                <label>Title</label>
+                <input type="text" class="form-control" id="t-ann-title" placeholder="Announcement title…">
+              </div>
+
+              <div class="form-group">
+                <label>Message</label>
+                <textarea class="form-control" id="t-ann-body" rows="4" placeholder="Write your message…" style="border-radius:12px;"></textarea>
+              </div>
+
+              <!-- Teacher always targets students. Cascade specialty -> section -> group. -->
+              <div class="form-group">
+                <label>Specialty (year level)</label>
+                <select class="form-control" id="t-ann-specialty" onchange="renderTeacherCascade()">
+                  <option value="">All specialties I teach</option>
+                </select>
+              </div>
+
+              <div class="form-group" id="t-ann-section-row" style="display:none;">
+                <label>Section</label>
+                <select class="form-control" id="t-ann-section" onchange="renderTeacherCascade()">
+                  <option value="">All sections</option>
+                </select>
+              </div>
+
+              <div class="form-group" id="t-ann-group-row" style="display:none;">
+                <label>Group</label>
+                <select class="form-control" id="t-ann-group" onchange="updateTeacherSummary()">
+                  <option value="">All groups</option>
+                </select>
+              </div>
+
+              <div class="text-xs text-muted mb-2" id="t-ann-summary" style="padding:6px 0;"></div>
+
+              <div class="form-group flex items-center gap-2">
+                <input type="checkbox" id="t-ann-pinned" style="width:16px;height:16px;">
+                <label for="t-ann-pinned" style="margin:0;cursor:pointer;">📌 Pin this announcement</label>
+              </div>
+
+              <button class="btn-primary" onclick="sendTeacherAnnouncement()" id="t-ann-send-btn">📢 Send Announcement</button>
+            </div>
+          </div>
+
+          <!-- Recent list -->
+          <div>
+            <div class="tab-bar mb-3">
+              <div class="tab-item active" onclick="filterAnnouncements('all',this)">All</div>
+              <div class="tab-item" onclick="filterAnnouncements('broadcast',this)">University-wide</div>
+              <div class="tab-item" onclick="filterAnnouncements('dept',this)">Targeted</div>
+            </div>
+            <div id="ann-list">
+              <div class="card skeleton" style="height:110px;margin-bottom:12px;"></div>
+              <div class="card skeleton" style="height:110px;margin-bottom:12px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─────────── STUDENT VIEW ─────────── -->
+      <div id="student-layout" style="display:none;">
+        <div class="tab-bar mb-3">
+          <div class="tab-item active" onclick="filterAnnouncements('all',this)">All</div>
+          <div class="tab-item" onclick="filterAnnouncements('broadcast',this)">University-wide</div>
+          <div class="tab-item" onclick="filterAnnouncements('dept',this)">Targeted</div>
+        </div>
+        <div style="max-width:800px;" id="ann-list-student">
+          <div class="card skeleton" style="height:120px;margin-bottom:16px;"></div>
+          <div class="card skeleton" style="height:120px;margin-bottom:16px;"></div>
+        </div>
+      </div>
+
+      <!-- ─────────── DEVELOPER VIEW ─────────── -->
+      <div id="developer-layout" style="display:none;">
+        <div class="tab-bar mb-3">
+          <div class="tab-item active" onclick="filterAnnouncements('all',this)">All</div>
+          <div class="tab-item" onclick="filterAnnouncements('broadcast',this)">University-wide</div>
+          <div class="tab-item" onclick="filterAnnouncements('dept',this)">Developers only</div>
+        </div>
+        <div style="max-width:800px;" id="ann-list-developer">
+          <div class="card skeleton" style="height:120px;margin-bottom:16px;"></div>
+          <div class="card skeleton" style="height:120px;margin-bottom:16px;"></div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Announcements')) throw new Error('Auth failed');
+
+const role = Session.getRole();
+let _all = [];
+
+// Teacher composer state
+let _specialties      = [];   // full list (filtered to ones the teacher teaches)
+let _sections         = [];   // full list (filtered to ones the teacher teaches)
+let _groups           = [];   // full list (filtered)
+let _teacherSpecIds   = new Set();
+let _teacherSecIds    = new Set();
+
+async function init() {
+  if (role === 'TEACHER') {
+    document.getElementById('teacher-layout').style.display = 'block';
+    await loadTeacherCascade();
+  } else if (role === 'DEVELOPER') {
+    document.getElementById('developer-layout').style.display = 'block';
+  } else {
+    document.getElementById('student-layout').style.display = 'block';
+  }
+  await loadAnnouncements();
+}
+
+/**
+ * Build a teacher-scoped (specialty, section, group) lookup.
+ * The teacher only composes for students of the sections they actually teach.
+ */
+async function loadTeacherCascade() {
+  try {
+    const [audience, modules] = await Promise.all([
+      API.announcements.audienceOptions(),
+      API.teacher.getModules().catch(() => [])
+    ]);
+
+    const allSpec = audience.specialties || [];
+    const allSec  = audience.sections    || [];
+    const allGrp  = audience.groups      || [];
+
+    // Scope: section IDs the teacher teaches
+    _teacherSecIds = new Set(
+      (modules || [])
+        .map(m => m.section_id)
+        .filter(x => x != null)
+        .map(Number)
+    );
+
+    if (_teacherSecIds.size === 0) {
+      // Fallback: show full lists so they can still compose; backend will
+      // ultimately accept whatever target they pick.
+      _specialties    = allSpec;
+      _sections       = allSec;
+      _groups         = allGrp;
+      _teacherSpecIds = new Set(allSpec.map(s => s.specialty_id));
+    } else {
+      _sections = allSec.filter(s => _teacherSecIds.has(Number(s.section_id)));
+      _teacherSpecIds = new Set(_sections.map(s => Number(s.specialty_id)).filter(x => !!x));
+      _specialties = allSpec.filter(s => _teacherSpecIds.has(Number(s.specialty_id)));
+      _groups = allGrp.filter(g => _teacherSecIds.has(Number(g.section_id)));
+    }
+
+    // Populate specialty dropdown
+    const sel = document.getElementById('t-ann-specialty');
+    sel.innerHTML = '<option value="">All specialties I teach</option>' +
+      _specialties.map(s =>
+        `<option value="${s.specialty_id}">${Utils.esc(s.name)}</option>`
+      ).join('');
+
+    renderTeacherCascade();
+  } catch (e) {
+    console.warn('Could not load teacher cascade:', e);
+    Utils.toast('Could not load audience options: ' + e.message, 'error');
+  }
+}
+
+function renderTeacherCascade() {
+  const specialtyId = document.getElementById('t-ann-specialty').value;
+  const sectionRow  = document.getElementById('t-ann-section-row');
+  const groupRow    = document.getElementById('t-ann-group-row');
+  const sectionSel  = document.getElementById('t-ann-section');
+  const groupSel    = document.getElementById('t-ann-group');
+
+  if (!specialtyId) {
+    sectionRow.style.display = 'none';
+    groupRow.style.display   = 'none';
+    sectionSel.value = '';
+    groupSel.value   = '';
+    updateTeacherSummary();
+    return;
+  }
+
+  sectionRow.style.display = 'block';
+  const sectionsForSpec = _sections.filter(s => String(s.specialty_id) === String(specialtyId));
+  const prevSection = sectionSel.value;
+  sectionSel.innerHTML = '<option value="">All sections</option>' +
+    sectionsForSpec.map(s =>
+      `<option value="${s.section_id}">Section ${Utils.esc(s.name)}</option>`
+    ).join('');
+  if (sectionsForSpec.some(s => String(s.section_id) === prevSection)) {
+    sectionSel.value = prevSection;
+  } else {
+    sectionSel.value = '';
+  }
+
+  const sectionId = sectionSel.value;
+  if (!sectionId) {
+    groupRow.style.display = 'none';
+    groupSel.value = '';
+  } else {
+    groupRow.style.display = 'block';
+    const groupsForSec = _groups.filter(g => String(g.section_id) === String(sectionId));
+    const prevGroup = groupSel.value;
+    groupSel.innerHTML = '<option value="">All groups</option>' +
+      groupsForSec.map(g =>
+        `<option value="${g.group_id}">Group ${g.group_number}</option>`
+      ).join('');
+    if (groupsForSec.some(g => String(g.group_id) === prevGroup)) {
+      groupSel.value = prevGroup;
+    } else {
+      groupSel.value = '';
+    }
+  }
+
+  updateTeacherSummary();
+}
+
+function buildTeacherPayload() {
+  const out = { audience: 'STUDENTS' };
+  const specialtyId = document.getElementById('t-ann-specialty').value;
+  const sectionId   = document.getElementById('t-ann-section').value;
+  const groupId     = document.getElementById('t-ann-group').value;
+  if (specialtyId) out.specialty_id = Number(specialtyId);
+  if (sectionId)   out.section_id   = Number(sectionId);
+  if (groupId)     out.group_id     = Number(groupId);
+  return out;
+}
+
+function describeTeacherAudience() {
+  const p = buildTeacherPayload();
+  if (p.group_id) {
+    const g  = _groups.find(x => x.group_id === p.group_id);
+    const s  = g ? _sections.find(x => x.section_id === g.section_id) : null;
+    const sp = s ? _specialties.find(x => x.specialty_id === s.specialty_id) : null;
+    return `→ Students of ${sp ? sp.name : '?'} — Section ${s ? s.name : '?'} — Group ${g ? g.group_number : '?'}.`;
+  }
+  if (p.section_id) {
+    const s  = _sections.find(x => x.section_id === p.section_id);
+    const sp = s ? _specialties.find(x => x.specialty_id === s.specialty_id) : null;
+    return `→ All groups in ${sp ? sp.name : '?'} — Section ${s ? s.name : '?'}.`;
+  }
+  if (p.specialty_id) {
+    const sp = _specialties.find(x => x.specialty_id === p.specialty_id);
+    return `→ All students in ${sp ? sp.name : '?'} (all sections you teach).`;
+  }
+  return '→ All students you teach.';
+}
+
+function updateTeacherSummary() {
+  document.getElementById('t-ann-summary').textContent = describeTeacherAudience();
+}
+
+async function sendTeacherAnnouncement() {
+  const title   = document.getElementById('t-ann-title').value.trim();
+  const message = document.getElementById('t-ann-body').value.trim();
+  if (!title || !message) { Utils.toast('Please fill in title and message.','warning'); return; }
+
+  const data = Object.assign({
+    title, message,
+    is_pinned: document.getElementById('t-ann-pinned').checked
+  }, buildTeacherPayload());
+
+  const btn = document.getElementById('t-ann-send-btn');
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+
+  try {
+    await API.announcements.create(data);
+    Utils.toast('Announcement sent!','success');
+    document.getElementById('t-ann-title').value = '';
+    document.getElementById('t-ann-body').value = '';
+    document.getElementById('t-ann-pinned').checked = false;
+    await loadAnnouncements();
+  } catch(e) {
+    Utils.toast('Failed to send announcement: ' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📢 Send Announcement';
+  }
+}
+
+// ─────────── List rendering (shared) ───────────
+
+async function loadAnnouncements() {
+  try {
+    _all = await API.announcements.getAll();
+    renderAnnouncementList(_all);
+  } catch(e) {
+    const listId = role === 'TEACHER' ? 'ann-list' : 'ann-list-student';
+    document.getElementById(listId).innerHTML =
+      '<div class="empty-state"><div class="empty-state-icon">📢</div><div class="empty-state-title">Could not load announcements</div><p class="text-muted text-sm">Please check your connection and try again.</p></div>';
+  }
+}
+
+// Treat an announcement as "university-wide" when EITHER:
+//   - the backend flagged it as a broadcast, OR
+//   - it has no target_* field at all (no specialty, section, group, club…)
+// This guards against backends that don't set is_broadcast explicitly.
+function isBroadcast(a) {
+  if (a.is_broadcast === true) return true;
+  const hasTarget = !!(a.target_specialty_id || a.target_section_id ||
+                       a.target_group_id || a.target_club_id ||
+                       a.target_module_id || a.target_year ||
+                       a.target_role || a.target_user_id);
+  return !hasTarget;
+}
+
+function filterAnnouncements(type, el) {
+  document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  const filtered = type === 'all' ? _all
+    : type === 'broadcast' ? _all.filter(a => isBroadcast(a) && a.visibility_level !== 'DEVELOPERS_ONLY')
+    : role === 'DEVELOPER'
+      ? _all.filter(a => a.visibility_level === 'DEVELOPERS_ONLY')
+      : _all.filter(a => !isBroadcast(a));
+  renderAnnouncementList(filtered);
+}
+
+function renderAnnouncementList(list) {
+  const roleColors = { ADMIN: '#c62828', TEACHER: '#1565c0', DEVELOPER: '#065f46' };
+  const listId = role === 'TEACHER' ? 'ann-list'
+               : role === 'DEVELOPER' ? 'ann-list-developer'
+               : 'ann-list-student';
+  const me = Session.get()?.user?.user_id || null;
+  document.getElementById(listId).innerHTML = list.length === 0
+    ? '<div class="empty-state"><div class="empty-state-icon">📢</div><div class="empty-state-title">No announcements</div><p class="text-muted text-sm">Nothing here yet.</p></div>'
+    : list.map(a => {
+        // Author or admin sees edit/delete. Students and developers never do.
+        const canModify = role !== 'STUDENT' && role !== 'DEVELOPER' && (role === 'ADMIN' || a.sender_id === me);
+        const editedBadge = a.updated_at && a.updated_at !== a.created_at
+          ? `<span class="text-muted text-xs" style="margin-left:6px;font-style:italic;">edited</span>` : '';
+        return `
+      <div class="card mb-3" id="ann-card-${a.announcement_id}" style="${a.is_pinned?'border-top:4px solid var(--primary);':''}">
+        <div class="flex justify-between items-center mb-2">
+          <div class="flex items-center gap-1">
+            <div style="width:30px;height:30px;border-radius:50%;background:${roleColors[a.sender_role]||'#555'};color:white;display:flex;align-items:center;justify-content:center;font-size:0.75em;font-weight:700;">
+              ${Utils.esc((a.sender_name||'?').split(' ').map(w=>w[0]).slice(0,2).join(''))}
+            </div>
+            <span class="fw-600 text-sm">${Utils.esc(a.sender_name || 'Unknown')}</span>
+            ${a.is_pinned ? '<span class="badge badge-primary" style="margin-left:6px;">📌 Pinned</span>' : ''}
+            ${audienceBadgeFor(a)}
+          </div>
+          <div class="flex items-center gap-1">
+            <span class="text-muted text-xs">${Utils.timeAgo(a.created_at)}${editedBadge}</span>
+            ${canModify ? `
+              <button class="btn-icon" title="Edit" onclick="startEdit(${a.announcement_id})" style="background:none;border:none;cursor:pointer;font-size:1em;padding:4px;">✏️</button>
+              <button class="btn-icon" title="Delete" onclick="deleteAnnouncement(${a.announcement_id})" style="background:none;border:none;cursor:pointer;font-size:1em;padding:4px;">🗑️</button>
+            ` : ''}
+          </div>
+        </div>
+        <div id="ann-view-${a.announcement_id}">
+          <h2 class="serif text-primary mb-2" style="font-size:1.2rem;">${Utils.esc(a.title)}</h2>
+          <p style="color:#444;line-height:1.6;font-size:0.93em;">${Utils.esc(a.message)}</p>
+          ${a.image_url ? `<img src="${Utils.esc(a.image_url)}" alt="" style="width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin-top:12px;background:var(--secondary-light);">` : ''}
+        </div>
+        <div id="ann-edit-${a.announcement_id}" style="display:none;">
+          <input type="text" class="form-control mb-2" id="ann-edit-title-${a.announcement_id}"
+                 value="${Utils.esc(a.title)}">
+          <textarea class="form-control mb-2" id="ann-edit-body-${a.announcement_id}"
+                    rows="4" style="border-radius:12px;">${Utils.esc(a.message)}</textarea>
+          <label class="flex items-center gap-1 mb-2" style="font-size:0.85em;">
+            <input type="checkbox" id="ann-edit-pinned-${a.announcement_id}" ${a.is_pinned ? 'checked' : ''}>
+            Pinned
+          </label>
+          <div class="flex gap-1">
+            <button class="btn btn-primary btn-sm" onclick="saveEdit(${a.announcement_id})">Save</button>
+            <button class="btn btn-secondary btn-sm" onclick="cancelEdit(${a.announcement_id})">Cancel</button>
+          </div>
+        </div>
+      </div>`;
+      }).join('');
+}
+
+// ─────────── Edit / Delete handlers ───────────
+function startEdit(id) {
+  document.getElementById(`ann-view-${id}`).style.display = 'none';
+  document.getElementById(`ann-edit-${id}`).style.display = 'block';
+}
+
+function cancelEdit(id) {
+  document.getElementById(`ann-edit-${id}`).style.display = 'none';
+  document.getElementById(`ann-view-${id}`).style.display = 'block';
+}
+
+async function saveEdit(id) {
+  const title = document.getElementById(`ann-edit-title-${id}`).value.trim();
+  const body  = document.getElementById(`ann-edit-body-${id}`).value.trim();
+  const pinned = document.getElementById(`ann-edit-pinned-${id}`).checked;
+  if (!title || !body) {
+    Utils.toast('Title and message are required.', 'error');
+    return;
+  }
+  try {
+    await API.announcements.update(id, { title, message: body, is_pinned: pinned });
+    Utils.toast('Announcement updated.', 'success');
+    await loadAnnouncements();
+  } catch (e) {
+    Utils.toast(e?.message || 'Failed to update announcement.', 'error');
+  }
+}
+
+async function deleteAnnouncement(id) {
+  if (!confirm('Delete this announcement? This cannot be undone.')) return;
+  try {
+    await API.announcements.delete(id);
+    Utils.toast('Announcement deleted.', 'success');
+    await loadAnnouncements();
+  } catch (e) {
+    Utils.toast(e?.message || 'Failed to delete announcement.', 'error');
+  }
+}
+
+function audienceBadgeFor(a) {
+  if (a.target_club_id) {
+    const label = a.target_club_name
+      ? `🎭 ${a.target_club_name}`
+      : '🎭 Club';
+    return `<span class="badge" style="margin-left:4px;font-size:0.7em;background:#fef3c7;color:#92400e;">${Utils.esc(label)}</span>`;
+  }
+  const v = a.visibility_level;
+  if (isBroadcast(a)) {
+    if (v === 'TEACHERS_ONLY')   return '<span class="badge badge-info" style="margin-left:4px;font-size:0.7em;">Teachers</span>';
+    if (v === 'STUDENTS_ONLY')   return '<span class="badge badge-info" style="margin-left:4px;font-size:0.7em;">All students</span>';
+    if (v === 'DELEGATES_ONLY')  return '<span class="badge" style="margin-left:4px;font-size:0.7em;background:#e0e7ff;color:#3730a3;">Staff &amp; delegates</span>';
+    if (v === 'DEVELOPERS_ONLY') return '<span class="badge" style="margin-left:4px;font-size:0.7em;background:#d1fae5;color:#065f46;">💻 Developers</span>';
+    return '<span class="badge badge-muted" style="margin-left:4px;font-size:0.7em;">University-wide</span>';
+  }
+  return '<span class="badge badge-info" style="margin-left:4px;font-size:0.7em;">Targeted</span>';
+}
+
+/**
+ * Deep-link support for global search:
+ *   announcements.html#ann-card-123  → scroll to + briefly highlight that card.
+ * Runs on initial load AND every time loadAnnouncements() finishes — the cards
+ * are re-rendered from scratch each time, so we re-attach the highlight then.
+ */
+function highlightFromHash() {
+  const id = (location.hash || '').replace('#', '');
+  if (!id) return;
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.add('ann-deeplink-flash');
+  setTimeout(() => el.classList.remove('ann-deeplink-flash'), 1800);
+}
+
+// Patch loadAnnouncements so the highlight runs after the list is rendered.
+const _origLoad = loadAnnouncements;
+loadAnnouncements = async function() {
+  await _origLoad.apply(this, arguments);
+  setTimeout(highlightFromHash, 50);
+};
+
+init();
+</script>
+<style>
+  /* Deep-link flash effect (used when arriving via global search) */
+  @keyframes annFlash {
+    0%   { box-shadow: 0 0 0 0 var(--primary-alpha); background: #fff8eb; }
+    100% { box-shadow: 0 0 0 0 transparent;          background: transparent; }
+  }
+  .ann-deeplink-flash {
+    animation: annFlash 1.8s ease-out;
+  }
+</style>
+</body>
+</html>

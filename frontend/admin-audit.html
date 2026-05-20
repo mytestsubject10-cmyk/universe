@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Audit Logs — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+      <div class="flex justify-between items-center mb-3">
+        <input type="text" class="form-control" style="max-width:280px;"
+               placeholder="Search by action or table…" oninput="filterLogs(this.value)">
+        <span class="text-xs text-muted" style="margin-left:12px;">Developer read-only view</span>
+      </div>
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Action</th><th>Table</th><th>Affected user</th><th>IP Address</th><th>Time</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody">
+              <tr class="skel-table-row"><td colspan="5"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="5"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="5"><span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+// DEVELOPER-only page — audit logs are not visible to ADMIN
+if (!App.init('Audit Logs', 'DEVELOPER')) throw new Error('Auth failed');
+
+let _logs = [];
+
+async function load() {
+  try {
+    _logs = await API.developer.getAuditLogs();
+    renderLogs(_logs);
+  } catch(e) {
+    Utils.toast('Failed to load audit logs.', 'error');
+  }
+}
+
+function filterLogs(q) {
+  const lq = q.toLowerCase();
+  renderLogs(_logs.filter(l =>
+    (l.action||'').toLowerCase().includes(lq) ||
+    (l.table_name||'').toLowerCase().includes(lq)
+  ));
+}
+
+function renderLogs(logs) {
+  const tbody = document.getElementById('audit-tbody');
+  if (!logs.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted" style="padding:32px;">No audit logs found.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = logs.map(l => {
+    // Affected user: prefer the resolved full_name (most user-friendly),
+    // fall back to username, then to record_id. We deliberately do NOT
+    // surface the raw record_id when we have a name — keeps the column
+    // scannable.
+    let user = '—';
+    const displayName = l.full_name || l.username;
+    if (displayName) {
+      user = `<span class="fw-600">${Utils.esc(displayName)}</span>`;
+      if (l.username && l.full_name) {
+        user += ` <span class="text-xs text-muted">@${Utils.esc(l.username)}</span>`;
+      }
+      // If the actor (who performed the action) is different from the
+      // affected user, show them as a small "by …" suffix. Most rows
+      // have the same actor + subject so this column stays uncluttered.
+      if (l.actor_username && l.actor_username !== l.username) {
+        user += ` <span class="text-xs text-muted">by ${Utils.esc(l.actor_username)}</span>`;
+      }
+    } else if (l.actor_username) {
+      // No affected user resolved, but we DO know who did it.
+      user = `<span class="text-muted text-xs">by</span> <span class="fw-600">${Utils.esc(l.actor_username)}</span>`;
+    } else if (l.user_id) {
+      user = `<span class="text-muted">#${Utils.esc(String(l.user_id))}</span>`;
+    }
+    // IP address rendering — code-style mono when present, dash otherwise.
+    const ip = l.client_ip
+      ? `<code style="font-size:0.85em;">${Utils.esc(l.client_ip)}</code>`
+      : '<span class="text-muted">—</span>';
+    return `
+      <tr>
+        <td><span class="badge badge-info" style="font-size:0.78em;">${Utils.esc(l.action||'')}</span></td>
+        <td><code style="color:var(--primary);font-size:0.85em;">${Utils.esc(l.table_name||'')}</code></td>
+        <td class="text-sm">${user}</td>
+        <td class="text-sm">${ip}</td>
+        <td class="text-muted text-sm">${Utils.timeAgo(l.created_at)}</td>
+      </tr>`;
+  }).join('');
+}
+
+load();
+</script>
+</body>
+</html>

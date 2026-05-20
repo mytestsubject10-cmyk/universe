@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>University Structure — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="tab-bar" id="struct-tabs">
+        <div class="tab-item active" onclick="showTab('specialties',this)">Specialties</div>
+        <div class="tab-item" onclick="showTab('sections',this)">Sections</div>
+        <div class="tab-item" onclick="showTab('rooms',this)">Rooms</div>
+        <div class="tab-item" onclick="showTab('groups',this)">Groups</div>
+      </div>
+
+      <!-- Specialties -->
+      <div id="tab-specialties">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="serif text-primary">Specialties</h3>
+          <button class="btn-primary auto-w" onclick="openModal('specialty-modal')">+ Add Specialty</button>
+        </div>
+        <div class="card" style="padding:0;">
+          <div class="table-wrap" style="border:none;">
+            <table><thead><tr><th>Name</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody id="specialties-tbody">
+              <tr class="skel-table-row"><td colspan="3"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="3"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="3"><span></span></td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sections -->
+      <div id="tab-sections" style="display:none;">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="serif text-primary">Sections</h3>
+          <button class="btn-primary auto-w" onclick="openModal('section-modal')">+ Add Section</button>
+        </div>
+        <div class="card" style="padding:0;">
+          <div class="table-wrap" style="border:none;">
+            <table><thead><tr><th>Section Name</th><th>Specialty</th><th>Academic Year</th><th>Actions</th></tr></thead>
+            <tbody id="sections-tbody">
+              <tr class="skel-table-row"><td colspan="4"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="4"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="4"><span></span></td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Rooms -->
+      <div id="tab-rooms" style="display:none;">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="serif text-primary">Rooms</h3>
+          <button class="btn-primary auto-w" onclick="openModal('room-modal')">+ Add Room</button>
+        </div>
+        <div class="card" style="padding:0;">
+          <div class="table-wrap" style="border:none;">
+            <table><thead><tr><th>Name</th><th>Type</th><th>Capacity</th><th>Building</th><th>Actions</th></tr></thead>
+            <tbody id="rooms-tbody">
+              <tr class="skel-table-row"><td colspan="5"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="5"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="5"><span></span></td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Groups -->
+      <div id="tab-groups" style="display:none;">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="serif text-primary">Groups</h3>
+          <button class="btn-primary auto-w" onclick="openModal('group-modal')">+ Add Group</button>
+        </div>
+        <div class="card" style="padding:0;">
+          <div class="table-wrap" style="border:none;">
+            <table><thead><tr><th>Group Name</th><th>Section</th><th>Actions</th></tr></thead>
+            <tbody id="groups-tbody">
+              <tr class="skel-table-row"><td colspan="3"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="3"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="3"><span></span></td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modals -->
+      <div class="modal-overlay" id="specialty-modal" onclick="closeModal(event,'specialty-modal')">
+        <div class="modal">
+          <div class="modal-title">Add Specialty</div>
+          <div class="form-group"><label>Specialty Name</label><input type="text" class="form-control" id="sp-name" placeholder="e.g. Computer Science"></div>
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="document.getElementById('specialty-modal').classList.remove('open')">Cancel</button>
+            <button class="btn-primary auto-w" onclick="createSpecialty()">Create</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-overlay" id="section-modal" onclick="closeModal(event,'section-modal')">
+        <div class="modal">
+          <div class="modal-title">Add Section</div>
+          <div class="form-group"><label>Section Name</label><input type="text" class="form-control" id="sec-name" placeholder="e.g. A"></div>
+          <div class="form-group"><label>Specialty</label><select class="form-control" id="sec-specialty"></select></div>
+          <div class="form-group">
+            <label>Formation Year <span class="text-muted text-xs">(year within the degree)</span></label>
+            <select class="form-control" id="sec-study-year">
+              <option value="1">Year 1</option>
+              <option value="2">Year 2</option>
+              <option value="3">Year 3</option>
+              <option value="4">Year 4</option>
+              <option value="5">Year 5</option>
+            </select>
+          </div>
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="document.getElementById('section-modal').classList.remove('open')">Cancel</button>
+            <button class="btn-primary auto-w" onclick="createSection()">Create</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-overlay" id="room-modal" onclick="closeModal(event,'room-modal')">
+        <div class="modal">
+          <div class="modal-title">Add Room</div>
+          <div class="form-group"><label>Room Name</label><input type="text" class="form-control" id="rm-name" placeholder="e.g. Amphi A"></div>
+          <div class="form-group"><label>Type</label><select class="form-control" id="rm-type"><option value="AMPHITHEATRE">Amphitheatre</option><option value="CLASSROOM">Classroom</option><option value="LABORATORY">Laboratory</option></select></div>
+          <div class="form-group"><label>Capacity</label><input type="number" class="form-control" id="rm-cap" placeholder="200"></div>
+          <div class="form-group"><label>Building</label><input type="text" class="form-control" id="rm-building" placeholder="Main"></div>
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="document.getElementById('room-modal').classList.remove('open')">Cancel</button>
+            <button class="btn-primary auto-w" onclick="createRoom()">Create</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-overlay" id="group-modal" onclick="closeModal(event,'group-modal')">
+        <div class="modal">
+          <div class="modal-title">Add Group</div>
+          <div class="form-group"><label>Section</label><select class="form-control" id="grp-section"></select></div>
+          <div class="form-group"><label>Group Number</label><input type="number" class="form-control" id="grp-number" placeholder="e.g. 1" min="1"></div>
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="document.getElementById('group-modal').classList.remove('open')">Cancel</button>
+            <button class="btn-primary auto-w" onclick="createGroup()">Create</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+  <script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+  if (!App.init('University Structure', 'ADMIN')) throw new Error('Auth failed');
+  function openModal(id) { document.getElementById(id).classList.add('open'); }
+  function closeModal(e,id) { if(e.target.id===id) document.getElementById(id).classList.remove('open'); }
+  function showTab(name, el) {
+    document.querySelectorAll('[id^="tab-"]').forEach(t => t.style.display='none');
+    document.getElementById('tab-'+name).style.display='block';
+    document.querySelectorAll('.tab-item').forEach(t=>t.classList.remove('active'));
+    el.classList.add('active');
+  }
+  async function loadAll() {
+    const [sp, sec, rm, grp] = await Promise.all([API.admin.getSpecialties(), API.admin.getSections(), API.admin.getRooms(), API.admin.getGroups()]);
+    document.getElementById('specialties-tbody').innerHTML = sp.map(s => `
+      <tr><td class="fw-600 text-primary">${Utils.esc(s.name)}</td>
+      <td><span class="badge badge-success">Active</span></td>
+      <td><button class="btn-outline danger sm">Delete</button></td></tr>`).join('');
+    document.getElementById('sections-tbody').innerHTML = sec.map(s => `
+      <tr><td class="fw-600">${Utils.esc(s.name)}</td><td>${Utils.esc(s.specialty_name)}</td>
+      <td>${s.study_year ? 'Year ' + s.study_year : '<span class="text-muted">—</span>'}</td>
+      <td><button class="btn-outline danger sm">Delete</button></td></tr>`).join('');
+    document.getElementById('rooms-tbody').innerHTML = rm.map(r => `
+      <tr><td class="fw-600">${Utils.esc(r.name)}</td><td>${Utils.esc(r.room_type)}</td><td>${r.capacity}</td><td>${Utils.esc(r.building)}</td>
+      <td><button class="btn-outline danger sm">Delete</button></td></tr>`).join('');
+    document.getElementById('groups-tbody').innerHTML = grp.length ? grp.map(g => `
+      <tr><td class="fw-600 text-primary">${Utils.esc(g.name)}</td>
+      <td>${Utils.esc(g.section_name || '—')}</td>
+      <td><button class="btn-outline danger sm" onclick="deleteGroup(${g.group_id})">Delete</button></td></tr>`).join('')
+      : '<tr><td colspan="3" class="text-muted" style="text-align:center;padding:24px;">No groups yet.</td></tr>';
+    // populate specialty select for section modal
+    const sel = document.getElementById('sec-specialty');
+    sel.innerHTML = '';
+    sp.forEach(s => { const o=document.createElement('option'); o.value=s.specialty_id; o.textContent=s.name; sel.appendChild(o); });
+    // populate section select for group modal
+    const grpSel = document.getElementById('grp-section');
+    grpSel.innerHTML = '';
+    sec.forEach(s => { const o=document.createElement('option'); o.value=s.section_id; o.textContent=s.name + (s.study_year ? ' (Year ' + s.study_year + ')' : ''); grpSel.appendChild(o); });
+  }
+  async function createSpecialty() {
+    const name = document.getElementById('sp-name').value.trim();
+    if (!name) { Utils.toast('Enter a specialty name.','warning'); return; }
+    await API.admin.createSpecialty({ name }); document.getElementById('specialty-modal').classList.remove('open');
+    Utils.toast('Specialty created!','success'); loadAll();
+  }
+  async function createSection() {
+    const name = document.getElementById('sec-name').value.trim();
+    const studyYear = parseInt(document.getElementById('sec-study-year').value, 10);
+    if (!name) { Utils.toast('Enter a section name.','warning'); return; }
+    await API.admin.createSection({ name, specialty_id: document.getElementById('sec-specialty').value, study_year: studyYear });
+    document.getElementById('section-modal').classList.remove('open'); Utils.toast('Section created!','success'); loadAll();
+  }
+  async function createRoom() {
+    const name = document.getElementById('rm-name').value.trim();
+    if (!name) { Utils.toast('Enter a room name.','warning'); return; }
+    await API.admin.createRoom({ name, room_type: document.getElementById('rm-type').value, capacity: parseInt(document.getElementById('rm-cap').value)||0, building: document.getElementById('rm-building').value });
+    document.getElementById('room-modal').classList.remove('open'); Utils.toast('Room created!','success'); loadAll();
+  }
+  async function createGroup() {
+    const sectionId = document.getElementById('grp-section').value;
+    const groupNumber = parseInt(document.getElementById('grp-number').value, 10);
+    if (!sectionId) { Utils.toast('Select a section.','warning'); return; }
+    if (!groupNumber || groupNumber < 1) { Utils.toast('Enter a valid group number.','warning'); return; }
+    await API.admin.createGroup({ section_id: sectionId, group_number: groupNumber });
+    document.getElementById('group-modal').classList.remove('open');
+    document.getElementById('grp-number').value = '';
+    Utils.toast('Group created!','success'); loadAll();
+  }
+  async function deleteGroup(groupId) {
+    if (!confirm('Delete this group? Students assigned to it will be unlinked.')) return;
+    await API.admin.deleteGroup(groupId);
+    Utils.toast('Group deleted.','success'); loadAll();
+  }
+  loadAll().catch(() => Utils.toast('Failed to load structure data.','error'));
+</script>
+</body>
+</html>

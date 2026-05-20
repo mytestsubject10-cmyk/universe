@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Developer Console — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+
+      <div class="grid grid-3 mb-4" id="dev-stats">
+        <div class="card text-center skeleton" style="height:110px;"></div>
+        <div class="card text-center skeleton" style="height:110px;"></div>
+        <div class="card text-center skeleton" style="height:110px;"></div>
+      </div>
+
+      <div class="grid grid-2 mb-3">
+        <div class="card">
+          <div class="card-title">Recent Audit Events <a href="admin-audit.html" class="card-link">Full log →</a></div>
+          <div id="dev-audit"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Database Table Sizes</div>
+          <div id="dev-db-stats">
+            <div class="skel-text-sm" style="width:80%;"></div>
+            <div class="skel-text-sm" style="width:65%;"></div>
+            <div class="skel-text-sm" style="width:75%;"></div>
+            <div class="skel-text-sm" style="width:55%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-title">System Health</div>
+        <div class="grid grid-4" id="dev-health"></div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-title">Announcements</div>
+        <div id="dev-announcements">
+          <div class="skel-text-sm" style="width:75%;"></div>
+          <div class="skel-text-sm" style="width:60%;"></div>
+          <div class="skel-text-sm" style="width:70%;"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+// DEVELOPER-only page
+if (!App.init('Developer Console', 'DEVELOPER')) throw new Error('Auth failed');
+
+async function loadDev() {
+  try {
+    const [health, auditLogs, dbStats, announcements] = await Promise.all([
+      API.developer.health(),
+      API.developer.getAuditLogs(0, 8),
+      API.developer.dbStats(),
+      API.announcements.getAll(),
+    ]);
+
+    const uptimeSec = health.uptime_seconds || 0;
+    const uptimeStr = uptimeSec >= 3600
+      ? `${Math.floor(uptimeSec/3600)}h ${Math.floor((uptimeSec%3600)/60)}m`
+      : `${Math.floor(uptimeSec/60)}m ${uptimeSec%60}s`;
+
+    document.getElementById('dev-stats').innerHTML = `
+      <div class="card text-center">
+        <div class="stat-value text-success">${Utils.esc(health.status || 'UP')}</div>
+        <div class="stat-label">System Status</div>
+      </div>
+      <div class="card text-center">
+        <div class="stat-value">${uptimeStr}</div>
+        <div class="stat-label">Uptime</div>
+      </div>
+      <div class="card text-center">
+        <div class="stat-value">${health.heap_used_mb || 0} MB</div>
+        <div class="stat-label">Heap Used / ${health.heap_max_mb || 0} MB</div>
+      </div>`;
+
+    document.getElementById('dev-health').innerHTML = `
+      <div class="text-center" style="padding:16px;background:var(--secondary-light);border-radius:8px;">
+        <div class="fw-700 text-primary">${health.total_users || 0}</div>
+        <div class="text-xs text-muted">Total Users</div>
+      </div>
+      <div class="text-center" style="padding:16px;background:var(--secondary-light);border-radius:8px;">
+        <div class="fw-700 text-primary">${health.jvm_processors || 0}</div>
+        <div class="text-xs text-muted">CPU Cores</div>
+      </div>
+      <div class="text-center" style="padding:16px;background:var(--secondary-light);border-radius:8px;">
+        <div class="fw-700" style="color:#1565c0;">${Utils.esc(health.app_name || 'university-backend')}</div>
+        <div class="text-xs text-muted">v${Utils.esc(health.app_version || '—')}</div>
+      </div>
+      <div class="text-center" style="padding:16px;background:var(--secondary-light);border-radius:8px;">
+        <div class="fw-700 text-primary">${Math.round(((health.heap_used_mb||0)/(health.heap_max_mb||1))*100)}%</div>
+        <div class="text-xs text-muted">Heap Usage</div>
+      </div>`;
+
+    const auditToShow = (auditLogs || []).slice(0, 8);
+    document.getElementById('dev-audit').innerHTML = auditToShow.length === 0
+      ? '<p class="text-muted text-sm text-center" style="padding:24px;">No audit logs yet.</p>'
+      : auditToShow.map(l => `
+          <div style="padding:9px 0;border-bottom:1px solid #f5f5f5;display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <span class="badge badge-info" style="font-size:0.7em;">${Utils.esc(l.action || '')}</span>
+              <span class="text-sm ml-1">→ <b>${Utils.esc(l.table_name || '')}</b></span>
+            </div>
+            <span class="text-xs text-muted">${Utils.timeAgo(l.created_at)}</span>
+          </div>`).join('');
+
+    document.getElementById('dev-db-stats').innerHTML = (dbStats || []).map(t => `
+      <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f5f5f5;font-size:0.88em;">
+        <code style="color:var(--primary);">${Utils.esc(t.table)}</code>
+        <span class="text-muted">${Utils.esc(String(t.rows))}</span>
+      </div>`).join('');
+
+    // Announcements
+    const annList = announcements || [];
+    if (annList.length === 0) {
+      document.getElementById('dev-announcements').innerHTML =
+        '<p class="text-muted" style="font-size:0.9em;">No announcements yet.</p>';
+    } else {
+      document.getElementById('dev-announcements').innerHTML = annList.slice(0, 10).map(a => {
+        const badge = a.visibility_level === 'DEVELOPERS_ONLY'
+          ? '<span class="badge" style="background:#d1fae5;color:#065f46;font-size:0.75em;">💻 Developers</span>'
+          : '<span class="badge badge-primary" style="font-size:0.75em;">🌍 Everyone</span>';
+        const pinned = a.is_pinned
+          ? '<span style="color:#d97706;margin-right:4px;" title="Pinned">📌</span>' : '';
+        const date = a.created_at ? new Date(a.created_at).toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' }) : '';
+        return `
+          <div style="padding:12px 0;border-bottom:1px solid #f5f5f5;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+              ${pinned}${badge}
+              <span style="font-weight:600;font-size:0.95em;">${Utils.esc(a.title)}</span>
+              <span class="text-muted" style="font-size:0.8em;margin-left:auto;">${date}</span>
+            </div>
+            <p style="margin:0;font-size:0.88em;color:var(--text-secondary);line-height:1.4;">${Utils.esc(a.message.length > 160 ? a.message.slice(0,160)+'…' : a.message)}</p>
+            <div style="margin-top:4px;font-size:0.8em;color:var(--text-muted);">From: ${Utils.esc(a.sender_name || a.sender_username || 'Admin')}</div>
+          </div>`;
+      }).join('');
+    }
+
+  } catch(e) {
+    Utils.toast('Developer console requires backend connection.', 'info');
+  }
+}
+
+loadDev();
+</script>
+</body>
+</html>

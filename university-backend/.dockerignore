@@ -1,0 +1,7 @@
+target/
+backups/
+uploads/
+.env
+.git
+.gitignore
+*.md

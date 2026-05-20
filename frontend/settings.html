@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Settings — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div style="max-width:640px;">
+
+        <!-- Account info -->
+        <div class="card mb-3">
+          <div class="card-title">Account Settings</div>
+          <div class="form-group">
+            <label>Full Name</label>
+            <input type="text" class="form-control" id="s-name">
+          </div>
+          <div class="form-group">
+            <label>Email</label>
+            <input type="email" class="form-control" id="s-email">
+          </div>
+          <button class="btn-primary auto-w" id="btn-save-account" onclick="saveAccount()">Save Changes</button>
+        </div>
+
+        <!-- Password -->
+        <div class="card mb-3">
+          <div class="card-title">Change Password</div>
+          <div class="form-group">
+            <label>Current Password</label>
+            <input type="password" class="form-control" id="s-cur-pass" autocomplete="current-password">
+          </div>
+          <div class="form-group">
+            <label>New Password</label>
+            <input type="password" class="form-control" id="s-new-pass" autocomplete="new-password">
+            <div class="text-xs text-muted mt-1">Minimum 8 characters.</div>
+          </div>
+          <div class="form-group">
+            <label>Confirm New Password</label>
+            <input type="password" class="form-control" id="s-conf-pass" autocomplete="new-password">
+          </div>
+          <button class="btn-primary auto-w" id="btn-change-pass" onclick="changePassword()">Update Password</button>
+        </div>
+
+        <!-- Notifications -->
+        <div class="card">
+          <div class="card-title">Notifications</div>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <label class="flex items-center gap-2" style="cursor:pointer;">
+              <input type="checkbox" id="pref-email"> Email notifications
+              <span class="text-xs text-muted">— receive emails for grades, announcements, etc.</span>
+            </label>
+            <label class="flex items-center gap-2" style="cursor:pointer;">
+              <input type="checkbox" id="pref-push"> In-app notifications
+              <span class="text-xs text-muted">— show the bell-icon notification panel</span>
+            </label>
+          </div>
+          <button class="btn-primary auto-w mt-3" id="btn-save-prefs" onclick="savePreferences()">Save Preferences</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open');    document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Settings')) throw new Error('Auth failed');
+
+// ── Initial load ───────────────────────────────────────────
+const user = Session.getUser();
+document.getElementById('s-name').value  = user?.full_name || '';
+document.getElementById('s-email').value = user?.email     || '';
+
+(async function loadPrefs() {
+  try {
+    const p = await API.settings.getPreferences();
+    document.getElementById('pref-email').checked = !!p.notif_email;
+    document.getElementById('pref-push').checked  = !!p.notif_push;
+  } catch (e) {
+    Utils.toast('Could not load preferences: ' + e.message, 'error');
+  }
+})();
+
+// ── Account info ───────────────────────────────────────────
+async function saveAccount() {
+  const name  = document.getElementById('s-name').value.trim();
+  const email = document.getElementById('s-email').value.trim();
+  if (!name)  return Utils.toast('Name cannot be empty.', 'warning');
+  if (!email) return Utils.toast('Email cannot be empty.', 'warning');
+
+  const btn = document.getElementById('btn-save-account');
+  btn.disabled = true;
+  try {
+    const updated = await API.settings.updateProfile(name, email);
+    // Refresh the local session copy so the sidebar/nav picks up the new name.
+    const sess = Session.get();
+    if (sess && sess.user) {
+      sess.user.full_name = updated.full_name;
+      sess.user.email     = updated.email;
+      Session.set(sess);
+    }
+    Utils.toast('Profile updated.', 'success');
+  } catch (e) {
+    Utils.toast(e.message || 'Update failed.', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ── Password change ────────────────────────────────────────
+async function changePassword() {
+  const cur = document.getElementById('s-cur-pass').value;
+  const np  = document.getElementById('s-new-pass').value;
+  const cp  = document.getElementById('s-conf-pass').value;
+  if (!cur)             return Utils.toast('Enter your current password.', 'warning');
+  if (np.length < 8)    return Utils.toast('New password must be at least 8 characters.', 'warning');
+  if (np !== cp)        return Utils.toast('New passwords do not match.', 'error');
+
+  const btn = document.getElementById('btn-change-pass');
+  btn.disabled = true;
+  try {
+    await API.settings.changePassword(cur, np);
+    document.getElementById('s-cur-pass').value  = '';
+    document.getElementById('s-new-pass').value  = '';
+    document.getElementById('s-conf-pass').value = '';
+    Utils.toast('Password updated.', 'success');
+  } catch (e) {
+    Utils.toast(e.message || 'Could not update password.', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ── Notification preferences ───────────────────────────────
+async function savePreferences() {
+  const btn = document.getElementById('btn-save-prefs');
+  btn.disabled = true;
+  try {
+    await API.settings.updatePreferences({
+      notif_email: document.getElementById('pref-email').checked,
+      notif_push:  document.getElementById('pref-push').checked,
+    });
+    Utils.toast('Preferences saved.', 'success');
+  } catch (e) {
+    Utils.toast(e.message || 'Could not save preferences.', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>

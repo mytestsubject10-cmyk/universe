@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Timetable Management — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    /* Inline pre-submit conflict alerts in the Add Slot modal. */
+    .conflict-box {
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 0.88em;
+      line-height: 1.45;
+      border: 1px solid transparent;
+    }
+    .conflict-box.ok      { background: #e8f5e9; color: #1b5e20; border-color: #b8dec1; }
+    .conflict-box.warn    { background: #ffebee; color: #861a23; border-color: #ffb1b8; }
+    .conflict-box.checking{ background: #f5f5f5; color: #555;    border-color: #e0e0e0; }
+    .conflict-title  { font-weight: 700; margin-bottom: 6px; }
+    .conflict-list   { margin: 0; padding-left: 18px; }
+    .conflict-list li { margin: 2px 0; }
+    .conflict-dim {
+      display: inline-block;
+      font-size: 0.7em;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      margin-right: 6px;
+      letter-spacing: 0.04em;
+    }
+    .conflict-dim.ROOM    { background: #ffd9a8; color: #6f3d00; }
+    .conflict-dim.TEACHER { background: #cfe3ff; color: #1d3a72; }
+    .conflict-dim.SECTION { background: #e6d6ff; color: #4a268f; }
+    .conflict-dim.TIME_RANGE { background: #ffd0d0; color: #6e1b1b; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+
+      <div class="flex justify-between items-center mb-3">
+        <div class="flex gap-2">
+          <select class="form-control" style="max-width:220px;background:white;"
+            id="tt-section-filter" onchange="filterBySection()">
+            <option value="">All Sections</option>
+          </select>
+          <select class="form-control" style="max-width:180px;background:white;"
+            id="tt-day-filter" onchange="filterBySection()">
+            <option value="">All Days</option>
+            <option>Saturday</option><option>Sunday</option><option>Monday</option>
+            <option>Tuesday</option><option>Wednesday</option><option>Thursday</option>
+          </select>
+        </div>
+        <button class="btn-primary auto-w" onclick="openSlotModal()">+ Add Slot</button>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module</th><th>Section</th><th>Group</th><th>Teacher</th>
+                <th>Room</th><th>Day</th><th>Time</th><th>Type</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tt-tbody">
+              <tr class="skel-table-row"><td colspan="9"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="9"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="9"><span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Add Slot Modal -->
+      <div class="modal-overlay" id="slot-modal"
+           onclick="if(event.target.id==='slot-modal')closeSlotModal()">
+        <div class="modal" style="max-width:600px;">
+          <div class="modal-title">Add Timetable Slot</div>
+
+          <!-- Pre-submit conflict alert. Hidden until we have enough fields
+               filled in to call /check-conflict. -->
+          <div id="conflict-box" class="conflict-box ok" style="display:none;"></div>
+
+          <div class="grid grid-2">
+            <div class="form-group">
+              <label>Module</label>
+              <select class="form-control" id="slot-module">
+                <option value="">Loading…</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Session Type</label>
+              <select class="form-control" id="slot-type">
+                <option value="LECTURE">Lecture (Amphi)</option>
+                <option value="TUTORIAL">Tutorial — TD</option>
+                <option value="PRACTICAL">Practical — TP</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>Section <span class="text-muted text-xs">(required)</span></label>
+              <select class="form-control" id="slot-section" onchange="scheduleConflictCheck()">
+                <option value="">Loading…</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>Student Group <span class="text-muted text-xs">(optional — leave blank for whole section)</span></label>
+              <input type="text" class="form-control" id="slot-group" placeholder="e.g. Group 1">
+            </div>
+
+            <div class="form-group">
+              <label>Teacher</label>
+              <select class="form-control" id="slot-teacher" onchange="scheduleConflictCheck()">
+                <option value="">Loading…</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>Room</label>
+              <select class="form-control" id="slot-room" onchange="scheduleConflictCheck()">
+                <option value="">Loading…</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>Day</label>
+              <select class="form-control" id="slot-day" onchange="scheduleConflictCheck()">
+                <option>Saturday</option><option>Sunday</option><option>Monday</option>
+                <option>Tuesday</option><option>Wednesday</option><option>Thursday</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>Start Time</label>
+              <select class="form-control" id="slot-start" onchange="scheduleConflictCheck()">
+                <option value="08:00">08:00</option><option value="09:30">09:30</option>
+                <option value="10:00">10:00</option><option value="11:30">11:30</option>
+                <option value="13:00">13:00</option><option value="14:30">14:30</option>
+                <option value="16:00">16:00</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>End Time</label>
+              <select class="form-control" id="slot-end" onchange="scheduleConflictCheck()">
+                <option value="09:30">09:30</option><option value="10:00">10:00</option>
+                <option value="11:30">11:30</option><option value="13:00">13:00</option>
+                <option value="14:30">14:30</option><option value="16:00">16:00</option>
+                <option value="17:30">17:30</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="closeSlotModal()">Cancel</button>
+            <button class="btn-primary auto-w" id="slot-save-btn" onclick="saveSlot()">Add Slot</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Timetable Management', 'ADMIN')) throw new Error('Auth failed');
+
+let _slots = [];
+const typeColors = { LECTURE:'badge-primary', TUTORIAL:'badge-info', PRACTICAL:'badge-success' };
+
+async function load() {
+  document.getElementById('tt-tbody').innerHTML =
+    '<tr class="skel-table-row"><td colspan="9"><span></span></td></tr>' +
+    '<tr class="skel-table-row"><td colspan="9"><span></span></td></tr>' +
+    '<tr class="skel-table-row"><td colspan="9"><span></span></td></tr>';
+  try {
+    [_slots] = await Promise.all([API.timetable.getMy()]);
+    populateSectionFilter();
+    filterBySection();
+  } catch(e) {
+    document.getElementById('tt-tbody').innerHTML =
+      '<tr><td colspan="9" class="text-center text-muted" style="padding:32px;">Failed to load timetable. Is the backend running?</td></tr>';
+    Utils.toast('Failed to load timetable: ' + e.message,'error');
+  }
+}
+
+function populateSectionFilter() {
+  const sel = document.getElementById('tt-section-filter');
+  sel.innerHTML = '<option value="">All Sections</option>';
+  const seen = new Set();
+  _slots.forEach(s => {
+    const name = s.section_name || s.section || '';
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      const o = document.createElement('option');
+      o.value = name; o.textContent = name;
+      sel.appendChild(o);
+    }
+  });
+}
+
+function filterBySection() {
+  const sec = document.getElementById('tt-section-filter').value;
+  const day = document.getElementById('tt-day-filter').value;
+  let filtered = _slots;
+  if (sec) filtered = filtered.filter(s => (s.section_name||s.section||'') === sec);
+  if (day) filtered = filtered.filter(s => s.day_of_week === day);
+  renderSlots(filtered);
+}
+
+function renderSlots(slots) {
+  if (!slots.length) {
+    document.getElementById('tt-tbody').innerHTML =
+      '<tr><td colspan="9" class="text-center text-muted" style="padding:32px;">No slots found.</td></tr>';
+    return;
+  }
+  document.getElementById('tt-tbody').innerHTML = slots.map(s => `
+    <tr>
+      <td class="fw-600 text-primary">${Utils.esc(s.module_name||'—')}</td>
+      <td class="text-muted text-sm">${Utils.esc(s.section_name||s.section||'—')}</td>
+      <td>
+        ${(s.group_name||s.group) && (s.group_name||s.group) !== '—'
+          ? `<span class="badge badge-muted">${Utils.esc(s.group_name||s.group)}</span>`
+          : '<span class="text-muted text-xs">Whole section</span>'}
+      </td>
+      <td class="text-muted text-sm">${Utils.esc(s.teacher_name||'—')}</td>
+      <td class="text-muted text-sm">${Utils.esc(s.room_name||'—')}</td>
+      <td class="fw-600">${Utils.esc(s.day_of_week||'—')}</td>
+      <td class="text-sm">${s.start_time||'?'} – ${s.end_time||'?'}</td>
+      <td><span class="badge ${typeColors[s.session_type]||'badge-muted'}">${s.session_type||'—'}</span></td>
+      <td>
+        <button class="btn-outline danger sm" onclick="deleteSlot(${s.slot_id})">Remove</button>
+      </td>
+    </tr>`).join('');
+}
+
+async function openSlotModal() {
+  document.getElementById('slot-modal').classList.add('open');
+  // Load dropdowns from API if not yet populated
+  if (document.getElementById('slot-module').options[0]?.value === '') {
+    await populateModalDropdowns();
+  }
+  // Reset conflict state when reopening so old warnings don't linger.
+  resetConflictBox();
+  // Run an initial check — defaults are valid (a section is required, but
+  // day/time pickers always have a value), so we may already have something
+  // to flag.
+  scheduleConflictCheck();
+}
+
+function closeSlotModal() {
+  document.getElementById('slot-modal').classList.remove('open');
+}
+
+// ─── Conflict detection (pre-submit) ──────────────────────────────────
+//
+// We hit /api/timetable/check-conflict every time a relevant field changes,
+// debounced so a fast tab-through doesn't fire 7 requests. The latest
+// response wins via a request-id token (older replies are dropped).
+let _conflictTimer  = null;
+let _conflictReqId  = 0;
+let _lastConflicts  = [];   // most recent server response
+
+function resetConflictBox() {
+  const box = document.getElementById('conflict-box');
+  box.style.display = 'none';
+  box.innerHTML = '';
+  _lastConflicts = [];
+  setSaveEnabled(true);
+}
+
+function setSaveEnabled(enabled) {
+  const btn = document.getElementById('slot-save-btn');
+  if (!btn) return;
+  btn.disabled = !enabled;
+  btn.style.opacity = enabled ? '' : '0.55';
+  btn.style.cursor  = enabled ? '' : 'not-allowed';
+}
+
+function buildSlotPayload() {
+  return {
+    section_id:  numOrNull(document.getElementById('slot-section').value),
+    teacher_id:  numOrNull(document.getElementById('slot-teacher').value),
+    room_id:     numOrNull(document.getElementById('slot-room').value),
+    day_of_week: document.getElementById('slot-day').value,
+    start_time:  document.getElementById('slot-start').value,
+    end_time:    document.getElementById('slot-end').value,
+  };
+}
+function numOrNull(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function scheduleConflictCheck() {
+  clearTimeout(_conflictTimer);
+  // Debounce: 250ms covers tab-through without making the admin wait.
+  _conflictTimer = setTimeout(runConflictCheck, 250);
+}
+
+async function runConflictCheck() {
+  const payload = buildSlotPayload();
+  // Need at least day + start + end + ONE of (room, teacher, section) to
+  // have anything meaningful to check. Otherwise reset and bail.
+  const hasDim = payload.room_id || payload.teacher_id || payload.section_id;
+  if (!payload.day_of_week || !payload.start_time || !payload.end_time || !hasDim) {
+    resetConflictBox();
+    return;
+  }
+
+  const myReqId = ++_conflictReqId;
+  showCheckingState();
+
+  try {
+    const res = await API.timetable.checkConflict(payload);
+    if (myReqId !== _conflictReqId) return; // a newer check superseded this one
+    _lastConflicts = res.conflicts || [];
+    renderConflictBox(_lastConflicts);
+  } catch (e) {
+    if (myReqId !== _conflictReqId) return;
+    // The check itself failed — don't block the admin, but tell them.
+    const box = document.getElementById('conflict-box');
+    box.className = 'conflict-box checking';
+    box.style.display = 'block';
+    box.innerHTML = `<span class="text-muted">Couldn't check for conflicts: ${Utils.esc(e.message || 'unknown error')}</span>`;
+    setSaveEnabled(true); // not the admin's fault — let them try.
+  }
+}
+
+function showCheckingState() {
+  const box = document.getElementById('conflict-box');
+  box.className = 'conflict-box checking';
+  box.style.display = 'block';
+  box.innerHTML = '<span>⏳ Checking for conflicts…</span>';
+}
+
+function renderConflictBox(conflicts) {
+  const box = document.getElementById('conflict-box');
+  if (!conflicts || conflicts.length === 0) {
+    box.className = 'conflict-box ok';
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div class="conflict-title">✅ No conflicts</div>
+      <div class="text-muted text-xs">This slot is clear to schedule.</div>`;
+    setSaveEnabled(true);
+    return;
+  }
+  // Render the list — one bullet per conflict, with a coloured pill for
+  // the dimension (ROOM / TEACHER / SECTION).
+  box.className = 'conflict-box warn';
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div class="conflict-title">⚠️ ${conflicts.length} conflict${conflicts.length===1?'':'s'} — fix before saving</div>
+    <ul class="conflict-list">
+      ${conflicts.map(c => `
+        <li>
+          <span class="conflict-dim ${Utils.esc(c.dimension||'')}">${Utils.esc(c.dimension||'')}</span>
+          ${Utils.esc(c.message||'Conflict detected.')}
+        </li>`).join('')}
+    </ul>`;
+  setSaveEnabled(false);
+}
+
+async function populateModalDropdowns() {
+  try {
+    const [modules, sections, teachers, rooms] = await Promise.all([
+      API.admin.getModules(),
+      API.admin.getSections(),
+      API.admin.getUsers('TEACHER', ''),
+      API.admin.getRooms()
+    ]);
+
+    const modSel = document.getElementById('slot-module');
+    modSel.innerHTML = modules.map(m =>
+      `<option value="${m.module_id||m.id}">${Utils.esc(m.name)}</option>`).join('');
+
+    const secSel = document.getElementById('slot-section');
+    secSel.innerHTML = '<option value="">Select section…</option>' +
+      sections.map(s =>
+        `<option value="${s.section_id||s.id}">${Utils.esc(s.name)}</option>`).join('');
+
+    const tSel = document.getElementById('slot-teacher');
+    tSel.innerHTML = teachers.map(t =>
+      `<option value="${t.user_id||t.id}">${Utils.esc(t.full_name||t.username)}</option>`).join('');
+
+    const rmSel = document.getElementById('slot-room');
+    rmSel.innerHTML = rooms.map(r =>
+      `<option value="${r.room_id||r.id}">${Utils.esc(r.name)} (${r.capacity||'?'})</option>`).join('');
+  } catch(e) {
+    Utils.toast('Failed to load form data: ' + e.message,'error');
+  }
+}
+
+async function saveSlot() {
+  const secId = document.getElementById('slot-section').value;
+  if (!secId) { Utils.toast('Please select a section.','warning'); return; }
+
+  const data = {
+    module_id:    document.getElementById('slot-module').value,
+    session_type: document.getElementById('slot-type').value,
+    section_id:   secId,
+    group_name:   document.getElementById('slot-group').value.trim() || null,
+    teacher_id:   document.getElementById('slot-teacher').value,
+    room_id:      document.getElementById('slot-room').value,
+    day_of_week:  document.getElementById('slot-day').value,
+    start_time:   document.getElementById('slot-start').value,
+    end_time:     document.getElementById('slot-end').value,
+  };
+
+  // Final pre-submit check. Even if the auto-check ran on every change,
+  // re-validate here so we can't be raced by a stale debounce.
+  try {
+    const res = await API.timetable.checkConflict(data);
+    if (res.conflicts && res.conflicts.length > 0) {
+      _lastConflicts = res.conflicts;
+      renderConflictBox(res.conflicts);
+      Utils.toast('Resolve the highlighted conflicts before saving.','warning');
+      return;
+    }
+  } catch (e) {
+    // If the check fails we still attempt the save — the DB trigger is
+    // the ultimate safety net for room conflicts.
+    console.warn('Pre-submit conflict check failed:', e);
+  }
+
+  try {
+    await API.timetable.create(data);
+    closeSlotModal();
+    Utils.toast('Slot added successfully!','success');
+    await load();
+  } catch(e) {
+    Utils.toast('Failed to add slot: ' + e.message,'error');
+  }
+}
+
+async function deleteSlot(id) {
+  if (!confirm('Remove this timetable slot?')) return;
+  try {
+    await API.timetable.delete(id);
+    Utils.toast('Slot removed.','success');
+    await load();
+  } catch(e) {
+    Utils.toast('Failed to remove: ' + e.message,'error');
+  }
+}
+
+load();
+</script>
+</body>
+</html>

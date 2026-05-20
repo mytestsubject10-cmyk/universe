@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div id="dash-skeleton">
+        <div class="skeleton" style="height:170px;border-radius:var(--radius-lg);margin-bottom:28px;"></div>
+        <div class="grid grid-3" style="margin-bottom:28px;">
+          <div class="skeleton" style="height:240px;border-radius:var(--radius-md);"></div>
+          <div class="skeleton" style="height:240px;border-radius:var(--radius-md);"></div>
+          <div class="skeleton" style="height:240px;border-radius:var(--radius-md);"></div>
+        </div>
+        <div class="grid grid-2"><div class="skeleton" style="height:220px;border-radius:var(--radius-md);"></div><div class="skeleton" style="height:220px;border-radius:var(--radius-md);"></div></div>
+      </div>
+
+      <div id="dash-content" class="hidden">
+
+        <section class="hero">
+          <div class="hero-inner">
+            <div>
+              <div class="hero-greeting" id="dash-greeting">Today</div>
+              <h1 class="hero-title" id="dash-welcome">Welcome back!</h1>
+              <p class="hero-subtitle" id="dash-subtitle">Here's your academic overview.</p>
+              <div class="hero-stats" id="dash-hero-stats"></div>
+            </div>
+            <div class="hero-avg">
+              <div class="hero-avg-label">Semester Average</div>
+              <div class="hero-avg-value" id="dash-avg">—</div>
+              <div class="hero-avg-meta" id="dash-period"></div>
+            </div>
+          </div>
+        </section>
+
+        <div class="section-head">
+          <h2 class="section-title">Continue Learning</h2>
+          <a href="courses-list.html" class="section-link">View all courses →</a>
+        </div>
+        <div class="grid grid-3" id="dash-modules" style="margin-bottom:28px;"></div>
+
+        <div class="grid" style="grid-template-columns: 1.4fr 1fr; margin-bottom:20px;">
+          <div class="card card-pad-lg">
+            <div class="section-head" style="margin-bottom:8px;">
+              <div class="card-title" style="margin:0;">Today's Schedule</div>
+              <a href="timetable.html" class="card-link">Full timetable →</a>
+            </div>
+            <div id="dash-sessions"><p class="text-muted text-sm">No sessions today.</p></div>
+          </div>
+          <div class="card card-pad-lg">
+            <div class="section-head" style="margin-bottom:8px;">
+              <div class="card-title" style="margin:0;">Attendance</div>
+              <a href="attendance.html" class="card-link">Details →</a>
+            </div>
+            <div id="dash-attendance"></div>
+          </div>
+        </div>
+
+        <div class="grid" style="grid-template-columns: 1.4fr 1fr;">
+          <div class="card card-pad-lg">
+            <div class="section-head" style="margin-bottom:8px;">
+              <div class="card-title" style="margin:0;">Recent Grades</div>
+              <a href="grades-overview.html" class="card-link">All grades →</a>
+            </div>
+            <div id="dash-grades"></div>
+          </div>
+          <div class="card card-pad-lg">
+            <div class="section-head" style="margin-bottom:8px;">
+              <div class="card-title" style="margin:0;">Announcements</div>
+              <a href="announcements.html" class="card-link">All →</a>
+            </div>
+            <div id="dash-announcements"></div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Dashboard')) throw new Error('Auth failed');
+
+const MODULE_THEMES = ['theme-a', 'theme-b', 'theme-c', 'theme-d', 'theme-e', 'theme-f'];
+const MODULE_ICONS  = ['Σ', '⌘', '⌥', 'π', '∞', '∂', '∇', '∫'];
+const moduleTheme = idx => MODULE_THEMES[idx % MODULE_THEMES.length];
+const moduleIcon  = idx => MODULE_ICONS[idx % MODULE_ICONS.length];
+function gradeBadge(mark) {
+  if (mark === null || mark === undefined) return { label: 'Pending', cls: 'pass' };
+  if (mark >= 16) return { label: 'Très bien', cls: 'exc' };
+  if (mark >= 14) return { label: 'Bien',      cls: 'good' };
+  if (mark >= 10) return { label: 'Pass',      cls: 'pass' };
+  return { label: 'Fail', cls: 'fail' };
+}
+
+async function loadDashboard() {
+  try {
+    const [dash, attendance, grades, announcements] = await Promise.all([
+      API.student.getDashboard(), API.attendance.getMy(),
+      API.grades.getMy(), API.announcements.getAll()
+    ]);
+    const user = Session.getUser();
+    const firstName = (user.full_name || 'Student').split(' ')[0];
+
+    const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    const today = days[new Date().getDay()];
+    const todaySessions = (dash.today_sessions || []).filter(s => s.day_of_week === today);
+
+    document.getElementById('dash-greeting').textContent =
+      new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+    document.getElementById('dash-welcome').textContent = `Welcome back, ${firstName}.`;
+    document.getElementById('dash-period').textContent = dash.profile?.specialty_name || '';
+
+    const withMarks = grades.filter(g => g.final_mark !== null);
+    if (withMarks.length) {
+      const avg = withMarks.reduce((s,g) => s + parseFloat(g.final_mark), 0) / withMarks.length;
+      document.getElementById('dash-avg').textContent = avg.toFixed(2);
+    }
+
+    const dueCount = (dash.upcoming_deadlines || []).length;
+    const parts = [];
+    if (todaySessions.length) parts.push(`You have <strong>${todaySessions.length} session${todaySessions.length>1?'s':''}</strong> today`);
+    if (dueCount)             parts.push(`<strong>${dueCount} assignment${dueCount>1?'s':''}</strong> due soon`);
+    document.getElementById('dash-subtitle').innerHTML = parts.length ? parts.join(' and ') + '.' : 'No sessions today — a good time to catch up.';
+
+    const totalAtt = attendance.length;
+    const avgAtt   = totalAtt ? Math.round(attendance.reduce((s,a) => s + (parseFloat(a.rate) || 0), 0) / totalAtt) : 0;
+    const activeModules = (dash.profile?.module_count) ?? grades.length;
+    document.getElementById('dash-hero-stats').innerHTML = `
+      <div><div class="hero-stat-value">${avgAtt}%</div><div class="hero-stat-label">Attendance</div></div>
+      <div><div class="hero-stat-value">${activeModules}</div><div class="hero-stat-label">Active modules</div></div>
+      <div><div class="hero-stat-value">${dueCount}</div><div class="hero-stat-label">Due this week</div></div>
+    `;
+
+    // Continue learning — derive from grades data (most reliable list of enrolled modules)
+    const modulesData = (dash.modules || grades).slice(0, 3);
+    document.getElementById('dash-modules').innerHTML = modulesData.length
+      ? modulesData.map((m, idx) => {
+          const moduleName = m.module_name || m.name || 'Module';
+          const moduleCode = m.module_code || m.code || `M${idx+1}`;
+          const teacher    = m.teacher_name || m.teacher || '—';
+          const progress   = m.progress ?? (m.final_mark !== null && m.final_mark !== undefined
+            ? Math.min(100, Math.round((parseFloat(m.final_mark) / 20) * 100))
+            : 50);
+          const href = m.module_id ? `course-detail.html?module=${m.module_id}` : 'courses-list.html';
+          const completeCls = progress >= 90 ? ' complete' : '';
+          return `
+            <a class="module-card" href="${href}">
+              <div class="module-card-thumb ${moduleTheme(idx)}">
+                <div class="module-card-icon">${moduleIcon(idx)}</div>
+              </div>
+              <div class="module-card-body">
+                <div class="module-card-meta">Module · ${Utils.esc(moduleCode)}</div>
+                <h3 class="module-card-name">${Utils.esc(moduleName)}</h3>
+                <div class="module-card-teacher">${Utils.esc(teacher)}</div>
+                <div class="progress-bg"><div class="progress-fill" style="width:${progress}%"></div></div>
+                <div class="module-card-progress-text">
+                  <span>${progress >= 90 ? 'Almost complete' : 'In progress'}</span>
+                  <span class="pct${completeCls}">${progress}%</span>
+                </div>
+              </div>
+            </a>`;
+        }).join('')
+      : '<p class="text-muted" style="grid-column:1/-1;text-align:center;padding:24px;">No modules enrolled yet.</p>';
+
+    // Today's sessions
+    document.getElementById('dash-sessions').innerHTML = todaySessions.length === 0
+      ? '<p class="text-muted text-sm" style="padding:24px 0;">No sessions today — enjoy the breather.</p>'
+      : todaySessions.map(s => {
+          const t = (s.session_type || '').toUpperCase();
+          const tagCls = t === 'LECTURE' ? 'tag-lecture' : t === 'TUTORIAL' ? 'tag-tutorial' : 'tag-lab';
+          return `
+            <div class="session-row">
+              <div class="session-time">
+                <div class="start">${Utils.formatTime(s.start_time)}</div>
+                <div class="end">– ${Utils.formatTime(s.end_time)}</div>
+              </div>
+              <div class="session-body">
+                <div class="session-name">${Utils.esc(s.module_name)}</div>
+                <div class="session-meta">
+                  <span>${Utils.esc(s.room_name)}</span>
+                  <span class="session-meta-dot"></span>
+                  <span class="tag ${tagCls}">${(t || 'SESSION').charAt(0) + (t || 'SESSION').slice(1).toLowerCase()}</span>
+                </div>
+              </div>
+            </div>`;
+        }).join('');
+
+    // Attendance
+    const attSorted = [...attendance].sort((a,b) => parseFloat(a.rate) - parseFloat(b.rate)).slice(0, 4);
+    document.getElementById('dash-attendance').innerHTML = attSorted.length === 0
+      ? '<p class="text-muted text-sm">No attendance data yet.</p>'
+      : attSorted.map(a => {
+          const rate = parseFloat(a.rate) || 0;
+          const danger = rate < 80;
+          return `
+            <div class="attendance-item${danger ? ' warning' : ''}">
+              <div class="attendance-header">
+                <span class="attendance-mod">${Utils.esc(a.module_name)}</span>
+                <span class="attendance-pct${danger ? ' danger' : ''}">${rate}%</span>
+              </div>
+              <div class="attendance-bar">
+                <div class="attendance-bar-fill${danger ? ' danger' : ''}" style="width:${rate}%"></div>
+              </div>
+              ${danger ? '<div class="attendance-warn-note">Below 80% — at risk of exclusion</div>' : ''}
+            </div>`;
+        }).join('');
+
+    // Recent grades
+    document.getElementById('dash-grades').innerHTML = grades.slice(0, 4).map(g => {
+      const b = gradeBadge(g.final_mark);
+      const mark = g.final_mark !== null && g.final_mark !== undefined ? parseFloat(g.final_mark).toFixed(1) : '—';
+      return `
+        <div class="grade-row">
+          <div class="grade-info">
+            <div class="grade-module">${Utils.esc(g.module_name)}</div>
+            <div class="grade-type">${Utils.esc(g.assessment_type || 'Final')}</div>
+          </div>
+          <div class="grade-mark-wrap">
+            <div class="grade-mark">${mark}<span class="of"> / 20</span></div>
+            <span class="grade-badge ${b.cls}">${b.label}</span>
+          </div>
+        </div>`;
+    }).join('') || '<p class="text-muted text-sm" style="padding:24px 0;">No grades yet.</p>';
+
+    // Announcements
+    document.getElementById('dash-announcements').innerHTML = announcements.slice(0, 3).map(a => `
+      <div class="announce-item">
+        <div class="announce-avatar">📢</div>
+        <div class="announce-body">
+          <div class="announce-title">${Utils.esc(a.title)}</div>
+          <div class="announce-preview">${Utils.esc(a.message)}</div>
+          <div class="announce-time">${Utils.timeAgo(a.created_at)}</div>
+        </div>
+      </div>`).join('') || '<p class="text-muted text-sm" style="padding:24px 0;">No announcements.</p>';
+
+    document.getElementById('dash-skeleton').classList.add('hidden');
+    document.getElementById('dash-content').classList.remove('hidden');
+  } catch(e) {
+    console.error(e);
+    Utils.toast('Failed to load dashboard.', 'error');
+  }
+}
+loadDashboard();
+</script>
+</body>
+</html>

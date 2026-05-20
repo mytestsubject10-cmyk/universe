@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grade Detail — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="flex items-center gap-2 mb-4">
+        <a href="grades-overview.html" class="btn-outline muted sm">← Back to Grades</a>
+      </div>
+      <div id="gd-header" class="card mb-3" style="border-left:5px solid var(--primary);">
+        <div class="skeleton skeleton-line" style="width:50%;height:28px;"></div>
+        <div class="skeleton skeleton-line" style="width:30%;height:16px;"></div>
+      </div>
+      <div class="grid grid-2" id="gd-content" style="display:none;">
+        <div>
+          <div class="card mb-3">
+            <div class="card-title">Grade Breakdown</div>
+            <div id="gd-breakdown"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Rattrapage (Resit)</div>
+            <div id="gd-resit"></div>
+          </div>
+        </div>
+        <div>
+          <div class="card mb-3">
+            <div class="card-title">Final Result</div>
+            <div id="gd-result" class="text-center" style="padding:24px 0;"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Grade Distribution (Class)</div>
+            <canvas id="gd-chart" height="180"></canvas>
+            <p class="text-muted text-xs text-center mt-2">Class distribution — live data when backend is connected</p>
+          </div>
+        </div>
+      </div>
+
+      <!--
+        Change history for THIS grade. Backend returns the rows oldest-first
+        for per-grade lookups; we render them as a vertical timeline so the
+        student can read the change story top-down.
+      -->
+      <div class="card mt-3" id="gd-history-card" style="display:none;">
+        <div class="card-title">Change History</div>
+        <div id="gd-history"></div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+  <script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+  if (!App.init('Grade Detail')) throw new Error('Auth failed');
+  const moduleId = parseInt(new URLSearchParams(location.search).get('module')) || 1;
+
+  function makeBar(label, mark, weight) {
+    if (mark === null) return `<div class="flex justify-between items-center" style="padding:12px 0;border-bottom:1px solid #f5f5f5;opacity:0.5;">
+      <div><div class="fw-600 text-sm">${label}</div><div class="text-xs text-muted">Weight: ${weight}%</div></div>
+      <div class="text-muted text-sm">Pending</div></div>`;
+    const pct = (parseFloat(mark) / 20) * 100;
+    const cls = mark >= 10 ? 'pass' : (mark >= 8 ? 'warn' : 'fail');
+    return `<div style="padding:12px 0;border-bottom:1px solid #f5f5f5;">
+      <div class="flex justify-between mb-1">
+        <div><div class="fw-600 text-sm">${label}</div><div class="text-xs text-muted">Weight: ${weight}%</div></div>
+        <div class="fw-700 text-primary">${parseFloat(mark).toFixed(2)} / 20</div>
+      </div>
+      <div class="progress-bg"><div class="progress-fill grade-bar ${cls}" style="width:${pct}%;"></div></div>
+    </div>`;
+  }
+
+  async function loadDetail() {
+    const g = await API.grades.getDetail(moduleId);
+    // Header
+    const m = Utils.getMention(g.final_mark);
+    document.getElementById('gd-header').innerHTML = `
+      <div class="badge badge-primary mb-1">${Utils.esc(g.module_name)}</div>
+      <h1 class="serif text-primary" style="font-size:2rem;">${Utils.esc(g.module_name)}</h1>
+      <p class="text-muted">Semester ${g.semester} · Coefficient ${g.coefficient} · ${Utils.esc(g.academic_period || '')}</p>`;
+
+    document.getElementById('gd-breakdown').innerHTML =
+      makeBar('Tutorial Work (TD)', g.midterm_mark, 25) +
+      makeBar('Lab/Practical (TP)', g.continuous_assessment_mark, 25) +
+      makeBar('Final Exam', g.final_exam_mark, 50);
+
+    const resit = g.oral_resit !== null || g.written_resit !== null;
+    document.getElementById('gd-resit').innerHTML = !resit
+      ? '<p class="text-muted text-sm">No resit recorded for this module.</p>'
+      : `<div class="flex gap-3">
+          ${g.oral_resit !== null ? `<div class="card" style="flex:1;text-align:center;padding:16px;"><div class="text-xs text-muted mb-1">Oral Resit</div><div class="mark-value" style="color:#1565c0;">${parseFloat(g.oral_resit).toFixed(2)}</div><div class="text-xs text-muted">/ 20</div></div>` : ''}
+          ${g.written_resit !== null ? `<div class="card" style="flex:1;text-align:center;padding:16px;"><div class="text-xs text-muted mb-1">Written Resit</div><div class="mark-value" style="color:#1565c0;">${parseFloat(g.written_resit).toFixed(2)}</div><div class="text-xs text-muted">/ 20</div></div>` : ''}
+        </div>`;
+
+    document.getElementById('gd-result').innerHTML = `
+      <div style="font-size:4rem;font-family:var(--font-serif);color:var(--primary);line-height:1;">${g.final_mark !== null ? parseFloat(g.final_mark).toFixed(2) : '—'}</div>
+      <div class="text-muted text-sm mb-3">out of 20</div>
+      <span class="badge ${m.cls}" style="font-size:0.95em;padding:6px 16px;">${m.label}</span>
+      ${g.final_mark !== null && g.final_mark < 10 ? '<p class="text-danger text-sm mt-2">Module not validated. Resit may be required.</p>' : ''}`;
+
+    // Simple SVG bar chart for class distribution (mock)
+    const dist = [3, 8, 15, 22, 18, 12, 7, 4, 2, 1];
+    const maxV = Math.max(...dist);
+    const ctx = document.getElementById('gd-chart');
+    const labels = ['0-2','2-4','4-6','6-8','8-10','10-12','12-14','14-16','16-18','18-20'];
+    const w = ctx.parentElement.clientWidth - 48;
+    ctx.outerHTML = `<svg width="${w}" height="180" style="display:block;margin:0 auto;">
+      ${dist.map((v, i) => {
+        const bw = (w/dist.length) - 4;
+        const x = i * (w/dist.length) + 2;
+        const bh = (v/maxV) * 130;
+        const y = 140 - bh;
+        const fill = (i >= 5) ? '#2e7d32' : (i >= 4 ? '#f57f17' : '#c62828');
+        return `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" fill="${fill}" rx="3" opacity="0.85"/>
+          <text x="${x + bw/2}" y="158" text-anchor="middle" font-size="9" fill="#999">${labels[i]}</text>
+          ${v > 0 ? `<text x="${x+bw/2}" y="${y-4}" text-anchor="middle" font-size="10" fill="#555">${v}</text>` : ''}`;
+      }).join('')}
+    </svg>`;
+
+    document.getElementById('gd-content').style.display = 'grid';
+
+    // After the main detail renders, fetch this grade's change history.
+    // It's a separate call so the page paints fast even if the history
+    // endpoint is slow or empty. Failures are silent — history is a
+    // bonus, not a blocker for viewing the grade itself.
+    if (g.grade_id) {
+      try {
+        const rows = await API.grades.getMyHistory(g.grade_id);
+        if (rows && rows.length > 0) {
+          renderHistory(rows);
+        }
+      } catch (_) { /* silent — history is best-effort */ }
+    }
+  }
+
+  function fmtMark(v) {
+    if (v === null || v === undefined) return '—';
+    const n = parseFloat(v);
+    return isNaN(n) ? '—' : n.toFixed(2);
+  }
+
+  function classifyReason(reason) {
+    const r = (reason || '').trim();
+    if (r.startsWith('[CREATED]'))  return { tag: 'CREATED',  cls: 'pass' };
+    if (r.startsWith('[DELETED]'))  return { tag: 'DELETED',  cls: 'fail' };
+    if (r.startsWith('[RESTORED]')) return { tag: 'RESTORED', cls: 'warn' };
+    return { tag: 'EDITED', cls: 'warn' };
+  }
+
+  function renderHistory(rows) {
+    document.getElementById('gd-history-card').style.display = '';
+    document.getElementById('gd-history').innerHTML = rows.map(h => {
+      const c = classifyReason(h.change_reason);
+      const reasonText = (h.change_reason || '').replace(/^\[(CREATED|DELETED|RESTORED)\]\s*/, '');
+      const when = h.changed_at ? new Date(h.changed_at).toLocaleString() : '';
+      return `
+        <div style="padding:12px 0;border-bottom:1px solid #f0f0f0;">
+          <div class="flex items-center gap-2 mb-1" style="flex-wrap:wrap;">
+            <span class="badge ${c.cls}" style="font-size:0.72em;">${c.tag}</span>
+            <span class="text-sm">${fmtMark(h.old_final_mark)} → <strong>${fmtMark(h.new_final_mark)}</strong> / 20</span>
+          </div>
+          ${reasonText ? `<div class="text-sm" style="background:#fafafa;padding:8px 10px;border-radius:6px;border-left:3px solid #e5e7eb;white-space:pre-wrap;">${Utils.esc(reasonText)}</div>` : ''}
+          <div class="text-xs text-muted mt-1">${Utils.timeAgo(h.changed_at)} · ${Utils.esc(when)}</div>
+        </div>`;
+    }).join('');
+  }
+
+  loadDetail().catch(() => Utils.toast('Failed to load grade detail.', 'error'));
+</script>
+</body>
+</html>

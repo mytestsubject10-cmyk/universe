@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attendance Log — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .filter-bar {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px; margin-bottom: 16px;
+    }
+    .pill {
+      display: inline-block; padding: 2px 9px; border-radius: 10px;
+      font-size: 0.75em; font-weight: 700; letter-spacing: 0.04em;
+    }
+    .pill-PRESENT          { background: #e8f5e9; color: #2e7d32; }
+    .pill-UNMARKED_PRESENT { background: #fff3e0; color: #e65100; }
+    .pill-ABSENT           { background: #ffebee; color: #c62828; }
+    .pill-LATE             { background: #fffde7; color: #f9a825; }
+    .pill-EXCUSED          { background: #ede7f6; color: #5e35b2; }
+
+    .stat-card { padding: 16px; text-align: center; }
+    .stat-card .stat-value { font-family: var(--font-serif); font-size: 1.6rem; font-weight: 700; }
+    .stat-card .stat-label { font-size: 0.78em; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+
+    /* Class delegate marker shown next to student name. Kept very small so the
+       table stays readable on narrower viewports. */
+    .delegate-badge {
+      display: inline-flex; align-items: center; gap: 3px;
+      background: #fef3c7; color: #92400e;
+      padding: 1px 7px; border-radius: 999px;
+      font-size: 0.66em; font-weight: 700; letter-spacing: 0.03em;
+      text-transform: uppercase;
+      margin-left: 6px; vertical-align: middle;
+      border: 1px solid #fde68a; white-space: nowrap;
+    }
+    .delegate-badge::before { content: "★"; }
+
+    /* Subtle hint that the group came from the student's profile, not the
+       session itself (TD/TP sessions show their own group at full opacity). */
+    .group-fallback { color: var(--text-muted); font-style: italic; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+
+      <h2 class="serif text-primary mb-3" style="font-size:1.5rem;">Attendance Log</h2>
+
+      <div class="grid grid-4 mb-3" id="stat-row">
+        <div class="card stat-card skeleton" style="height:84px;"></div>
+        <div class="card stat-card skeleton" style="height:84px;"></div>
+        <div class="card stat-card skeleton" style="height:84px;"></div>
+        <div class="card stat-card skeleton" style="height:84px;"></div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="filter-bar">
+          <div>
+            <label class="text-xs text-muted">From</label>
+            <input type="date" class="form-control" id="f-from">
+          </div>
+          <div>
+            <label class="text-xs text-muted">To</label>
+            <input type="date" class="form-control" id="f-to">
+          </div>
+          <div>
+            <label class="text-xs text-muted">Status</label>
+            <select class="form-control" id="f-status">
+              <option value="">All</option>
+              <option value="PRESENT">Present</option>
+              <option value="UNMARKED_PRESENT">Auto-present (no QR)</option>
+              <option value="ABSENT">Absent</option>
+              <option value="LATE">Late</option>
+              <option value="EXCUSED">Excused</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-xs text-muted">Module</label>
+            <select class="form-control" id="f-module"><option value="">All</option></select>
+          </div>
+          <div style="display:flex;align-items:end;gap:8px;">
+            <button class="btn-primary auto-w" style="flex:1;" onclick="reload()">Apply</button>
+            <button class="btn-secondary auto-w" style="flex:1;" onclick="resetFilters()">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Module</th>
+                <th>Group</th>
+                <th>Teacher</th>
+                <th>Student</th>
+                <th>Status</th>
+                <th>QR ran?</th>
+              </tr>
+            </thead>
+            <tbody id="log-tbody">
+              <tr class="skel-table-row"><td colspan="7"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="7"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="7"><span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Attendance Log', 'ADMIN')) throw new Error('Auth failed');
+
+// Default window: last 14 days.
+function fmtDate(d) { return d.toISOString().slice(0,10); }
+function setDefaultDates() {
+  const today = new Date();
+  const past  = new Date(); past.setDate(today.getDate() - 14);
+  document.getElementById('f-from').value = fmtDate(past);
+  document.getElementById('f-to').value   = fmtDate(today);
+}
+
+async function loadModules() {
+  try {
+    const mods = await API.admin.getModules();
+    const sel = document.getElementById('f-module');
+    mods.forEach(m => {
+      const o = new Option(m.name, m.module_id ?? m.moduleId);
+      sel.appendChild(o);
+    });
+  } catch {}
+}
+
+function resetFilters() {
+  setDefaultDates();
+  document.getElementById('f-status').value = '';
+  document.getElementById('f-module').value = '';
+  reload();
+}
+
+async function reload() {
+  const from   = document.getElementById('f-from').value;
+  const to     = document.getElementById('f-to').value;
+  const status = document.getElementById('f-status').value;
+  const moduleId = document.getElementById('f-module').value;
+  const tbody = document.getElementById('log-tbody');
+  tbody.innerHTML = '<tr class="skel-table-row"><td colspan="7"><span></span></td></tr><tr class="skel-table-row"><td colspan="7"><span></span></td></tr><tr class="skel-table-row"><td colspan="7"><span></span></td></tr>';
+  try {
+    const rows = await API.attendance.getAdminLog({
+      from, to, status, module_id: moduleId
+    });
+    renderStats(rows);
+    renderTable(rows);
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted" style="padding:24px;">Failed to load: ${Utils.esc(e.message||'')}</td></tr>`;
+  }
+}
+
+function renderStats(rows) {
+  const total    = rows.length;
+  const absent   = rows.filter(r => r.status === 'ABSENT').length;
+  const unmarked = rows.filter(r => r.status === 'UNMARKED_PRESENT').length;
+  // distinct sessions where teacher didn't run a QR
+  const noQrSessions = new Set(rows.filter(r => !r.qr_was_used).map(r => r.session_id)).size;
+  document.getElementById('stat-row').innerHTML = `
+    <div class="card stat-card"><div class="stat-value">${total}</div><div class="stat-label">Records in window</div></div>
+    <div class="card stat-card"><div class="stat-value" style="color:#c62828;">${absent}</div><div class="stat-label">Absences</div></div>
+    <div class="card stat-card"><div class="stat-value" style="color:#e65100;">${unmarked}</div><div class="stat-label">Auto-present (no QR)</div></div>
+    <div class="card stat-card"><div class="stat-value" style="color:#e65100;">${noQrSessions}</div><div class="stat-label">Sessions w/o QR</div></div>`;
+}
+
+function renderTable(rows) {
+  const tbody = document.getElementById('log-tbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:24px;">No records match.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(r => {
+    // The student's full name + a small ★ badge when they're a class delegate.
+    // The backend sets is_delegate per attendance row.
+    const studentCell = r.student_id
+      ? `<a href="profile.html?user_id=${r.student_id}" style="color:inherit;">${Utils.esc(r.student_name || '')}</a>` +
+        (r.is_delegate ? '<span class="delegate-badge" title="Class delegate">Delegate</span>' : '')
+      : '—';
+
+    // Group column: prefer the session's group; otherwise the backend already
+    // fell back to the student's enrolled group — render it slightly muted so
+    // the distinction is still visible at a glance.
+    const sessionHadGroup = !!r.session_group_present;
+    const groupCell = r.group_name
+      ? (sessionHadGroup
+          ? Utils.esc(r.group_name)
+          : `<span class="group-fallback" title="Section-wide session — showing student's enrolled group">${Utils.esc(r.group_name)}</span>`)
+      : '—';
+
+    return `
+      <tr>
+        <td class="text-xs">${fmtWhen(r.session_start)}<br>
+          <span class="text-muted">${fmtTimeRange(r.session_start, r.session_end)}</span></td>
+        <td class="fw-600">${Utils.esc(r.module_name || '—')}</td>
+        <td>${groupCell}</td>
+        <td>${r.teacher_id
+              ? `<a href="profile.html?user_id=${r.teacher_id}" style="color:inherit;">${Utils.esc(r.teacher_name || '')}</a>`
+              : '—'}</td>
+        <td>${studentCell}</td>
+        <td><span class="pill pill-${Utils.esc(r.status)}">${labelFor(r.status)}</span></td>
+        <td>${r.qr_was_used ? '✅' : '❌'}</td>
+      </tr>`;
+  }).join('');
+}
+
+function labelFor(status) {
+  switch (status) {
+    case 'PRESENT':          return 'PRESENT';
+    case 'UNMARKED_PRESENT': return 'AUTO-PRESENT';
+    case 'ABSENT':           return 'ABSENT';
+    case 'LATE':             return 'LATE';
+    case 'EXCUSED':          return 'EXCUSED';
+    default:                 return status || '—';
+  }
+}
+
+function fmtWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleDateString();
+}
+function fmtTimeRange(s, e) {
+  if (!s || !e) return '';
+  const fmt = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${fmt(s)} – ${fmt(e)}`;
+}
+
+(async () => {
+  setDefaultDates();
+  await loadModules();
+  reload();
+})();
+</script>
+</body>
+</html>

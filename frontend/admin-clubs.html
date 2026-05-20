@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Club Management — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .clubs-table { width:100%; border-collapse:collapse; font-size:0.9em; }
+    .clubs-table th, .clubs-table td {
+      padding:10px 12px; text-align:left;
+      border-bottom:1px solid #eef0f2;
+    }
+    .clubs-table th { background:#f9fafb; font-weight:600; color:#374151; }
+    .clubs-table tr:hover td { background:#fafbfc; }
+    .leader-cell { color:#92400e; font-weight:600; }
+    .leader-cell.empty { color:#9ca3af; font-weight:400; font-style:italic; }
+    .row-actions { display:flex; gap:6px; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="flex justify-between items-center mb-3">
+        <input type="text" class="form-control" id="club-search"
+               placeholder="Search clubs…" style="max-width:280px;"
+               oninput="filterClubs(this.value)">
+        <button class="btn-primary auto-w" onclick="openCreateModal()">+ New Club</button>
+      </div>
+
+      <div class="card" style="padding:0;">
+        <div class="table-wrap" style="border:none;">
+          <table class="clubs-table" id="clubs-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Leader</th>
+                <th style="width:90px;">Members</th>
+                <th style="width:200px;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="clubs-tbody">
+              <tr class="skel-table-row"><td colspan="4"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="4"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="4"><span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    <!-- Create / Edit modal -->
+      <div id="club-modal" class="modal-overlay">
+  <div class="modal" style="max-width:520px;">
+    <div class="modal-title" id="cm-title">New Club</div>
+    <div class="form-group">
+      <label>Name</label>
+      <input type="text" class="form-control" id="f-name" placeholder="e.g. Robotics Club">
+    </div>
+    <div class="form-group">
+      <label>Description</label>
+      <textarea class="form-control" id="f-description" rows="3" placeholder="What does this club do?" style="border-radius:12px;"></textarea>
+    </div>
+    <div class="form-group">
+      <label>Leader (student)</label>
+      <select class="form-control" id="f-leader">
+        <option value="">— No leader yet —</option>
+      </select>
+      <p class="text-muted text-xs" style="margin-top:4px;">
+        Only students can be leaders. The leader can post announcements visible to club members, teachers, and admins.
+      </p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-outline muted" onclick="closeClubModal()">Cancel</button>
+      <button class="btn-primary auto-w" id="f-save" onclick="saveClub()">Save</button>
+    </div>
+  </div>
+</div>
+    </div>
+  </main>
+</div>
+
+
+
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Club Management', 'ADMIN')) throw new Error('Auth failed');
+
+let _clubs    = [];
+let _students = [];
+let _editing  = null;   // currently-edited club, or null for create
+
+async function init() {
+  // Load clubs and students in parallel — students populate the leader picker.
+  try {
+    const [clubs, students] = await Promise.all([
+      API.clubs.list(),
+      API.admin.getUsers('STUDENT', '').catch(() => [])
+    ]);
+    _clubs    = clubs;
+    _students = students || [];
+    renderTable(_clubs);
+  } catch (e) {
+    document.getElementById('clubs-tbody').innerHTML =
+      `<tr><td colspan="4" class="text-muted text-sm">Could not load clubs: ${Utils.esc(e.message || 'unknown error')}</td></tr>`;
+  }
+}
+
+function filterClubs(q) {
+  const needle = (q || '').toLowerCase().trim();
+  const filtered = !needle ? _clubs
+    : _clubs.filter(c =>
+        (c.name || '').toLowerCase().includes(needle) ||
+        (c.leader_name || '').toLowerCase().includes(needle));
+  renderTable(filtered);
+}
+
+function renderTable(list) {
+  const tbody = document.getElementById('clubs-tbody');
+  if (list.length === 0) {
+    tbody.innerHTML = `
+      <tr><td colspan="4" style="padding:48px;text-align:center;">
+        <div style="font-size:2.5rem;margin-bottom:8px;">🎭</div>
+        <div class="fw-600 text-primary" style="margin-bottom:4px;">No clubs yet</div>
+        <p class="text-muted text-sm" style="margin:0;">Click <strong>+ New Club</strong> to create the first one.</p>
+      </td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list.map(c => `
+    <tr>
+      <td>
+        <div class="fw-600">${Utils.esc(c.name)}</div>
+        ${c.description ? `<div class="text-muted text-xs">${Utils.esc(c.description)}</div>` : ''}
+      </td>
+      <td class="${c.leader_name ? 'leader-cell' : 'leader-cell empty'}">
+        ${c.leader_name ? Utils.esc(c.leader_name) : 'No leader'}
+      </td>
+      <td>${c.member_count}</td>
+      <td>
+        <div class="row-actions">
+          <button class="btn-outline primary sm" onclick="openEditModal(${c.club_id})">Edit</button>
+          <button class="btn-outline danger sm" onclick="deleteClub(${c.club_id})">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+// ───────── Modal: open ─────────
+function populateLeaderSelect(currentLeaderId) {
+  const sel = document.getElementById('f-leader');
+  sel.innerHTML = '<option value="">— No leader yet —</option>' +
+    _students.map(s => {
+      const id = s.user_id ?? s.userId ?? s.id;
+      const name = s.full_name ?? s.fullName ?? s.username ?? 'Unknown';
+      const sel = String(id) === String(currentLeaderId) ? 'selected' : '';
+      return `<option value="${id}" ${sel}>${Utils.esc(name)}</option>`;
+    }).join('');
+}
+
+function openCreateModal() {
+  _editing = null;
+  document.getElementById('cm-title').textContent = 'New Club';
+  document.getElementById('f-name').value = '';
+  document.getElementById('f-description').value = '';
+  populateLeaderSelect(null);
+  document.getElementById('club-modal').classList.add('open');
+}
+
+function openEditModal(clubId) {
+  const c = _clubs.find(x => x.club_id === clubId);
+  if (!c) return;
+  _editing = c;
+  document.getElementById('cm-title').textContent = `Edit: ${c.name}`;
+  document.getElementById('f-name').value = c.name || '';
+  document.getElementById('f-description').value = c.description || '';
+  populateLeaderSelect(c.leader_user_id);
+  document.getElementById('club-modal').classList.add('open');
+}
+
+function closeClubModal() {
+  document.getElementById('club-modal').classList.remove('open');
+  _editing = null;
+}
+
+// ───────── Save ─────────
+async function saveClub() {
+  const name = document.getElementById('f-name').value.trim();
+  const description = document.getElementById('f-description').value.trim();
+  const leaderRaw = document.getElementById('f-leader').value;
+  const leader_user_id = leaderRaw === '' ? null : Number(leaderRaw);
+
+  if (!name) { Utils.toast('Name is required.', 'warning'); return; }
+
+  const btn = document.getElementById('f-save');
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    if (_editing) {
+      await API.clubs.update(_editing.club_id, { name, description, leader_user_id });
+      Utils.toast('Club updated.', 'success');
+    } else {
+      await API.clubs.create({ name, description, leader_user_id });
+      Utils.toast('Club created.', 'success');
+    }
+    closeClubModal();
+    await init();
+  } catch (e) {
+    Utils.toast(e.message || 'Could not save.', 'error');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Save';
+  }
+}
+
+// ───────── Delete ─────────
+async function deleteClub(clubId) {
+  const c = _clubs.find(x => x.club_id === clubId);
+  if (!c) return;
+  if (!confirm(`Delete "${c.name}"? This is a soft-delete; the row stays in the database but is hidden from users.`)) return;
+  try {
+    await API.clubs.delete(clubId);
+    Utils.toast(`"${c.name}" deleted.`, 'success');
+    await init();
+  } catch (e) {
+    Utils.toast(e.message || 'Could not delete.', 'error');
+  }
+}
+
+init();
+</script>
+</body>
+</html>

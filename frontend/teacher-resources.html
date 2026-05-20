@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Courses — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+  <style>
+    /* Local: visible close X on the upload modal */
+    .modal-x {
+      position: absolute; top: 16px; right: 18px;
+      background: var(--secondary-light); color: var(--text-muted);
+      border: none; width: 32px; height: 32px;
+      border-radius: 50%; cursor: pointer; font-size: 1.1rem;
+      display: flex; align-items: center; justify-content: center;
+      transition: background .15s, color .15s;
+    }
+    .modal-x:hover { background: var(--danger-soft); color: var(--danger); }
+    .modal { position: relative; }
+  </style>
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <!-- VIEW A: Course picker (course cards) -->
+      <div id="view-courses">
+        <div class="flex justify-between items-center mb-3">
+          <input type="text" class="form-control" id="course-search"
+                 placeholder="Search your courses…" style="max-width:280px;"
+                 oninput="filterMyCourses(this.value)">
+        </div>
+        <div id="courses-grid" class="grid grid-auto">
+          <div class="card skeleton" style="height:200px;"></div>
+          <div class="card skeleton" style="height:200px;"></div>
+          <div class="card skeleton" style="height:200px;"></div>
+        </div>
+      </div>
+
+      <!-- VIEW B: Selected course's resources -->
+      <div id="view-resources" class="hidden">
+        <div class="flex justify-between items-center mb-3" style="gap:16px;flex-wrap:wrap;">
+          <div class="flex items-center gap-2">
+            <button class="btn-outline muted sm" onclick="backToCourses()">← All courses</button>
+            <h2 class="serif text-primary" id="selected-course-title" style="font-size:1.4rem;margin:0;">Module</h2>
+          </div>
+          <button class="btn-primary auto-w" onclick="openUploadModal()">+ Upload Resource</button>
+        </div>
+        <div id="res-content">
+          <div class="card skeleton" style="height:200px;"></div>
+        </div>
+      </div>
+
+      <!-- Upload Modal -->
+      <div class="modal-overlay" id="upload-modal" onclick="onOverlayClick(event)">
+        <div class="modal" onclick="event.stopPropagation()">
+          <button class="modal-x" onclick="closeUploadModal()" aria-label="Close" title="Close">✕</button>
+          <div class="modal-title">Upload Resource</div>
+          <div class="form-group">
+            <label>Title</label>
+            <input type="text" class="form-control" id="res-title" placeholder="e.g. Week 3 Lecture Slides">
+          </div>
+          <div class="form-group">
+            <label>Chapter Name</label>
+            <input type="text" class="form-control" id="res-chapter" placeholder="e.g. Sorting Algorithms">
+          </div>
+          <div class="form-group">
+            <label>Type</label>
+            <select class="form-control" id="res-type" onchange="toggleUrlField()">
+              <option value="DOCUMENT">Document (PDF, DOCX…)</option>
+              <option value="VIDEO">Video</option>
+              <option value="LINK">External Link</option>
+              <option value="ASSIGNMENT">Assignment</option>
+              <option value="QUIZ">Quiz</option>
+            </select>
+          </div>
+
+          <div class="form-group" id="file-zone">
+            <label>File</label>
+            <div class="upload-zone" id="upload-zone"
+              onclick="document.getElementById('file-inp').click()"
+              ondragover="event.preventDefault();this.classList.add('drag-over')"
+              ondragleave="this.classList.remove('drag-over')"
+              ondrop="handleDrop(event)">
+              <div style="font-size:2rem;margin-bottom:8px;">📂</div>
+              <p class="text-muted text-sm">Drag &amp; drop or click to browse</p>
+              <input type="file" id="file-inp" style="display:none;" onchange="onFileSelect(this)">
+            </div>
+            <div id="file-preview"></div>
+          </div>
+
+          <div class="form-group" id="url-zone" style="display:none;">
+            <label>External URL</label>
+            <input type="url" class="form-control" id="res-url" placeholder="https://…">
+          </div>
+
+          <div class="form-group">
+            <label>Description (optional)</label>
+            <textarea class="form-control" id="res-desc" rows="2" style="border-radius:12px;"></textarea>
+          </div>
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="closeUploadModal()">Cancel</button>
+            <button class="btn-primary auto-w" id="upload-btn" onclick="submitUpload()">Upload</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+// Admins land on the read-only course-detail view
+if (Session.getRole() === 'ADMIN') {
+  const params = new URLSearchParams(window.location.search);
+  const moduleId = params.get('module');
+  window.location.replace(moduleId ? ('course-detail.html?module=' + encodeURIComponent(moduleId)) : 'admin-courses.html');
+  throw new Error('Redirecting admin');
+}
+
+if (!App.init('My Courses', 'TEACHER')) throw new Error('Auth failed');
+
+let _allModules   = [];
+let _moduleId     = null;
+let _moduleName   = '';
+let _fileToUpload = null;
+
+const typeIcons = { DOCUMENT:'📄', VIDEO:'🎬', LINK:'🔗', ASSIGNMENT:'📝', QUIZ:'❓' };
+
+// ───────── Init ─────────
+async function init() {
+  try {
+    _allModules = await API.teacher.getModules();
+    renderCourses(_allModules);
+
+    // Deep-link: if ?module=… is in URL, jump straight into that course's resources
+    const urlModule = new URLSearchParams(location.search).get('module');
+    if (urlModule) {
+      const m = _allModules.find(x => String(x.module_id) === String(urlModule));
+      if (m) openCourse(m);
+    }
+  } catch(e) {
+    Utils.toast('Failed to load courses: ' + e.message, 'error');
+    document.getElementById('courses-grid').innerHTML =
+      '<div class="empty-state" style="grid-column:1/-1;"><div class="empty-state-icon">📚</div><div class="empty-state-title">Could not load</div><p class="text-muted text-sm">Please try again.</p></div>';
+  }
+}
+
+// ───────── Course cards ─────────
+function filterMyCourses(q) {
+  const filtered = !q ? _allModules : _allModules.filter(m =>
+    (m.name || '').toLowerCase().includes(q.toLowerCase()) ||
+    (m.code || '').toLowerCase().includes(q.toLowerCase())
+  );
+  renderCourses(filtered);
+}
+
+function renderCourses(modules) {
+  if (!modules.length) {
+    document.getElementById('courses-grid').innerHTML = `
+      <div class="empty-state" style="grid-column:1/-1;">
+        <div class="empty-state-icon">📚</div>
+        <div class="empty-state-title">No courses assigned yet</div>
+        <p class="text-muted text-sm">Once you're assigned to a module, it'll show up here.</p>
+      </div>`;
+    return;
+  }
+  // Two repeating palette colors — matches student courses-list visual rhythm
+  const palette = ['var(--primary)', '#1565c0', '#58142A', '#90264A'];
+  document.getElementById('courses-grid').innerHTML = modules.map((m, i) => {
+    const color = palette[i % palette.length];
+    const code  = m.code || m.module_code || '';
+    const sec   = m.section_name || '';
+    const sem   = m.semester ? `S${m.semester}` : '';
+    const coef  = m.coefficient ? `Coef. ${m.coefficient}` : '';
+    const meta  = [sem, coef].filter(Boolean).join(' · ');
+    return `
+      <div class="card course-card" style="padding:0;cursor:pointer;"
+           onclick="openCourseById(${m.module_id})">
+        <div class="course-card-header" style="background:${color};">
+          ${meta ? `<div style="font-size:0.72em;text-transform:uppercase;letter-spacing:1px;opacity:0.75;margin-bottom:6px;">${Utils.esc(meta)}</div>` : ''}
+          <h3 class="serif" style="color:white;font-size:1.3rem;line-height:1.3;">${Utils.esc(m.name)}</h3>
+          ${code ? `<div style="font-family:monospace;font-size:0.8em;opacity:0.7;margin-top:4px;">${Utils.esc(code)}</div>` : ''}
+        </div>
+        <div class="course-card-body">
+          <div class="flex justify-between items-center">
+            <span class="badge badge-primary">${Utils.esc(sec || 'Section')}</span>
+            <button class="btn-outline primary sm" onclick="event.stopPropagation();openCourseById(${m.module_id})">Resources →</button>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function openCourseById(id) {
+  const m = _allModules.find(x => String(x.module_id) === String(id));
+  if (m) openCourse(m);
+}
+
+function openCourse(m) {
+  _moduleId   = m.module_id;
+  _moduleName = m.name;
+  document.getElementById('selected-course-title').textContent = m.name;
+  document.getElementById('view-courses').classList.add('hidden');
+  document.getElementById('view-resources').classList.remove('hidden');
+  // Update URL so refresh stays in same view
+  const url = new URL(window.location);
+  url.searchParams.set('module', m.module_id);
+  window.history.replaceState({}, '', url);
+  loadResources();
+}
+
+function backToCourses() {
+  _moduleId = null;
+  document.getElementById('view-resources').classList.add('hidden');
+  document.getElementById('view-courses').classList.remove('hidden');
+  const url = new URL(window.location);
+  url.searchParams.delete('module');
+  window.history.replaceState({}, '', url);
+}
+
+// ───────── Resource list ─────────
+async function loadResources() {
+  if (!_moduleId) return;
+  document.getElementById('res-content').innerHTML =
+    '<div class="card skeleton" style="height:120px;"></div>';
+  try {
+    const resources = await API.resources.getForModule(_moduleId);
+    if (!resources.length) {
+      document.getElementById('res-content').innerHTML = `
+        <div class="card text-center" style="padding:48px;">
+          <div style="font-size:2.5rem;margin-bottom:8px;">📂</div>
+          <p class="text-muted">No resources uploaded yet for this module.</p>
+          <p class="text-muted text-sm">Click <strong>+ Upload Resource</strong> to add your first one.</p>
+        </div>`;
+      return;
+    }
+    const chapters = {};
+    resources.forEach(r => {
+      const ch = r.chapter_name || 'Uncategorised';
+      if (!chapters[ch]) chapters[ch] = [];
+      chapters[ch].push(r);
+    });
+    document.getElementById('res-content').innerHTML = Object.entries(chapters).map(([ch, items]) => `
+      <div class="card mb-3">
+        <div class="card-title" style="font-size:1rem;">📂 ${Utils.esc(ch)}</div>
+        ${items.sort((a,b) => (a.resource_order||0) - (b.resource_order||0)).map(r => `
+          <div class="flex justify-between items-center"
+               style="padding:12px;background:var(--secondary-light);border-radius:10px;margin-bottom:8px;">
+            <div class="flex items-center gap-1">
+              <span style="font-size:1.2em;">${typeIcons[r.resource_type]||'📄'}</span>
+              <div>
+                <div class="fw-600 text-sm text-primary">${Utils.esc(r.title)}</div>
+                <div class="text-xs text-muted">
+                  ${r.description ? Utils.esc(r.description) + ' · ' : ''}
+                  ${Utils.timeAgo(r.uploaded_at)}
+                  ${r.teacher_id ? ` · by <a href="profile.html?user_id=${r.teacher_id}" style="color:var(--primary);font-weight:600;text-decoration:none;">${Utils.esc(r.teacher_name||'Unknown')}</a>` : ''}
+                  ${r.download_count != null ? ' · ' + r.download_count + ' downloads' : ''}
+                </div>
+              </div>
+            </div>
+            <div class="flex gap-1">
+              ${r.file_url && r.file_url !== '#'
+                ? `<button class="btn-outline primary sm" onclick="viewResource('${Utils.esc(r.file_url)}')">View</button>`
+                : (r.external_url
+                    ? `<button class="btn-outline primary sm" onclick="viewResource('${Utils.esc(r.external_url)}')">Open</button>`
+                    : '')}
+              <button class="btn-outline danger sm" onclick="deleteResource(${r.resource_id})">Delete</button>
+            </div>
+          </div>`).join('')}
+      </div>`).join('');
+  } catch(e) {
+    document.getElementById('res-content').innerHTML =
+      '<div class="card text-center" style="padding:48px;"><p class="text-muted">Failed to load resources.</p></div>';
+    Utils.toast('Failed to load resources: ' + e.message, 'error');
+  }
+}
+
+// ───────── View in browser ─────────
+// Open in a fresh tab; browser shows its native PDF viewer (or downloads non-PDF).
+// We don't use the in-app FileViewer modal anymore — opening externally is what
+// the user expects from a "View" action. FileViewer.fullUrl resolves relative
+// file URLs against the Spring backend at localhost:8080, so this works even
+// when the frontend is served from a different host (e.g. Live Server on :5500).
+function viewResource(url) {
+  if (!url) return;
+  const absoluteUrl = (window.FileViewer && FileViewer.fullUrl)
+    ? FileViewer.fullUrl(url)
+    : (url.startsWith('http') ? url : ((window._ENV?.BACKEND ?? 'http://localhost:8080') + url));
+  window.open(absoluteUrl, '_blank', 'noopener,noreferrer');
+}
+
+// ───────── Upload modal ─────────
+function openUploadModal() {
+  if (!_moduleId) { Utils.toast('Please select a module first.','warning'); return; }
+  _fileToUpload = null;
+  document.getElementById('res-title').value   = '';
+  document.getElementById('res-chapter').value = '';
+  document.getElementById('res-desc').value    = '';
+  document.getElementById('res-url').value     = '';
+  const host = document.getElementById('file-preview');
+  if (host) host.innerHTML = '';
+  document.getElementById('res-type').value = 'DOCUMENT';
+  toggleUrlField();
+  document.getElementById('upload-modal').classList.add('open');
+}
+
+function closeUploadModal() {
+  document.getElementById('upload-modal').classList.remove('open');
+}
+
+// Backdrop-click handler: only close when clicking the dark overlay itself,
+// not when clicking inside the white modal panel.
+function onOverlayClick(e) {
+  if (e.target.id === 'upload-modal') closeUploadModal();
+}
+
+// ESC key closes the modal too (nice-to-have)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.getElementById('upload-modal').classList.contains('open')) {
+    closeUploadModal();
+  }
+});
+
+function toggleUrlField() {
+  const isLink = document.getElementById('res-type').value === 'LINK';
+  document.getElementById('file-zone').style.display = isLink ? 'none' : 'block';
+  document.getElementById('url-zone').style.display  = isLink ? 'block' : 'none';
+}
+
+function setPickedFile(file) {
+  const host = document.getElementById('file-preview');
+  if (!file) { _fileToUpload = null; if (host) host.innerHTML = ''; return; }
+  const v = Upload.renderPreview(host, file, 'resource');
+  if (!v.ok) {
+    Utils.toast(v.reason, 'error');
+    _fileToUpload = null;
+    return;
+  }
+  _fileToUpload = file;
+}
+
+function onFileSelect(inp) {
+  setPickedFile(inp.files && inp.files[0] ? inp.files[0] : null);
+}
+
+function handleDrop(e) {
+  e.preventDefault();
+  document.getElementById('upload-zone').classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file) setPickedFile(file);
+}
+
+async function submitUpload() {
+  const title = document.getElementById('res-title').value.trim();
+  if (!title) { Utils.toast('Please enter a title.','warning'); return; }
+
+  const type = document.getElementById('res-type').value;
+  const isLink = type === 'LINK';
+
+  if (!isLink && !_fileToUpload) {
+    Utils.toast('Please select a file to upload.','warning');
+    return;
+  }
+
+  if (!isLink) {
+    const v = Upload.validate(_fileToUpload, 'resource');
+    if (!v.ok) { Utils.toast(v.reason, 'error'); return; }
+  }
+
+  const btn = document.getElementById('upload-btn');
+  btn.textContent = 'Uploading…'; btn.disabled = true;
+
+  const host = document.getElementById('file-preview');
+  const onProgress = (!isLink && host) ? Upload.showProgress(host, _fileToUpload) : null;
+
+  try {
+    const fd = new FormData();
+    fd.append('module_id',    _moduleId);
+    fd.append('title',        title);
+    fd.append('chapter_name', document.getElementById('res-chapter').value.trim());
+    fd.append('resource_type', type);
+    fd.append('description',  document.getElementById('res-desc').value.trim());
+
+    if (isLink) {
+      const url = document.getElementById('res-url').value.trim();
+      if (!url) { Utils.toast('Please enter a URL.','warning'); btn.textContent='Upload'; btn.disabled=false; return; }
+      fd.append('external_url', url);
+    } else {
+      fd.append('file', _fileToUpload);
+    }
+
+    await API.resources.upload(fd, onProgress);
+    closeUploadModal();
+    if (host) host.innerHTML = '';
+    Utils.toast('Resource uploaded successfully!','success');
+    loadResources();
+  } catch(e) {
+    Utils.toast('Upload failed: ' + e.message,'error');
+    if (!isLink && _fileToUpload) Upload.renderPreview(host, _fileToUpload, 'resource');
+  }
+
+  btn.textContent = 'Upload'; btn.disabled = false;
+}
+
+async function deleteResource(id) {
+  if (!confirm('Delete this resource?')) return;
+  try {
+    await API.resources.delete(id);
+    Utils.toast('Resource deleted.','success');
+    loadResources();
+  } catch(e) {
+    Utils.toast('Failed to delete: ' + e.message,'error');
+  }
+}
+
+init();
+</script>
+</body>
+</html>

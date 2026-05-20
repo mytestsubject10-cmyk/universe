@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grades — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="mb-4" style="background:var(--primary);color:white;padding:28px 32px;border-radius:var(--radius-md);display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <h2 class="serif mb-1" style="color:white;font-size:2rem;" id="grades-standing">Academic Standing</h2>
+          <p style="opacity:0.8;font-size:0.9em;" id="grades-period">Loading…</p>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:3.2rem;font-family:var(--font-serif);font-weight:400;line-height:1;" id="grades-avg">—</div>
+          <div style="opacity:0.7;font-size:0.82em;letter-spacing:0.8px;text-transform:uppercase;">Semester Average</div>
+        </div>
+      </div>
+
+      <div class="flex gap-2 mb-3 items-center">
+        <select class="form-control" style="max-width:220px;background:white;" id="grade-year-filter" onchange="filterByYear()">
+          <option value="0">All academic years</option>
+        </select>
+        <select class="form-control" style="max-width:180px;background:white;" id="grade-sem-filter" onchange="filterBySem()">
+          <option value="0">All Semesters</option>
+          <option value="1">Semester 1</option>
+          <option value="2">Semester 2</option>
+        </select>
+        <div style="flex:1;"></div>
+        <button class="btn-outline auto-w" onclick="exportTranscriptPDF()" id="export-transcript-btn">⬇ Export transcript (PDF)</button>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module</th>
+                <th>Coef.</th>
+                <th>Sem.</th>
+                <th>TD /20</th>
+                <th>TP /20</th>
+                <th>Exam /20</th>
+                <th>Resit /20</th>
+                <th>Final /20</th>
+                <th>Result</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="grades-tbody">
+              <tr><td colspan="10" class="text-center text-muted" style="padding:32px;">Loading grades…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+  <script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+  if (!App.init('Grades Overview')) throw new Error('Auth failed');
+  let _allGrades = [];
+  let _coefByModuleId = {}; // populated once from API.modules.getMy()
+
+  async function _ensureCoefficients() {
+    if (Object.keys(_coefByModuleId).length) return;
+    try {
+      const mods = await API.modules.getMy();
+      (mods || []).forEach(m => {
+        const id = m.module_id ?? m.id;
+        const co = m.coefficient ?? m.coef ?? 1;
+        if (id != null) _coefByModuleId[id] = Number(co) || 1;
+      });
+    } catch (e) { /* coefficients optional; default to 1 */ }
+  }
+
+  function _coefOf(g) {
+    return Number(g.coefficient ?? _coefByModuleId[g.module_id] ?? 1) || 1;
+  }
+
+  async function loadGrades() {
+    // Always fetch ALL the student's grades; year filtering is done client-side
+    // against the academic_period / year_id fields in each row. This keeps
+    // the UI working even when the backend doesn't honor ?year_id= (older
+    // builds) and lets us build the year dropdown from what actually exists.
+    try {
+      await _ensureCoefficients();
+      _allGrades = await API.grades.getMy();   // no yearId — pull everything
+      populateYearOptions(_allGrades);
+      applyFilters();
+    } catch(e) { Utils.toast('Failed to load grades.', 'error'); }
+  }
+
+  // Build the year dropdown from the distinct (year_id, academic_period)
+  // values present in the returned grades. Preserves the user's current
+  // selection if it still exists; otherwise resets to "All academic years".
+  function populateYearOptions(grades) {
+    const sel = document.getElementById('grade-year-filter');
+    const prev = sel.value;
+    const seen = new Map();   // year_id -> label
+    grades.forEach(g => {
+      const yid = g.year_id ?? null;
+      const label = g.academic_period || (yid != null ? `Year ${yid}` : null);
+      if (yid != null && !seen.has(yid)) seen.set(yid, label);
+    });
+    // Sort by label descending so the most recent year sits at the top.
+    const opts = [...seen.entries()].sort((a, b) =>
+      String(b[1]).localeCompare(String(a[1]))
+    );
+    sel.innerHTML = '<option value="0">All academic years</option>' +
+      opts.map(([id, label]) =>
+        `<option value="${id}">${Utils.esc(label)}</option>`
+      ).join('');
+    // Restore previous selection if still valid; otherwise default.
+    sel.value = [...sel.options].some(o => o.value === prev) ? prev : '0';
+  }
+
+  function filterByYear() { applyFilters(); }
+  function filterBySem()  { applyFilters(); }
+
+  // Apply year + semester filters together, in that order, then render.
+  function applyFilters() {
+    const yearId = parseInt(document.getElementById('grade-year-filter').value);
+    const sem    = parseInt(document.getElementById('grade-sem-filter').value);
+    let rows = _allGrades;
+    if (yearId !== 0) rows = rows.filter(g => Number(g.year_id) === yearId);
+    if (sem    !== 0) rows = rows.filter(g => Number(g.semester) === sem);
+    renderGrades(rows);
+  }
+  function renderGrades(grades) {
+    // Compute semester average
+    const withMarks = grades.filter(g => g.final_mark !== null);
+    if (withMarks.length) {
+      const totalCoef = withMarks.reduce((s,g) => s + _coefOf(g), 0);
+      const avg = withMarks.reduce((s,g) => s + parseFloat(g.final_mark) * _coefOf(g), 0) / totalCoef;
+      document.getElementById('grades-avg').textContent = avg.toFixed(2) + ' / 20';
+      const m = Utils.getMention(avg);
+      document.getElementById('grades-standing').textContent = `Academic Standing: ${m.label}`;
+    }
+    document.getElementById('grades-period').textContent = grades[0]?.academic_period || '';
+
+    const tbody = document.getElementById('grades-tbody');
+    if (!grades.length) { tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted" style="padding:32px;">No grades found.</td></tr>'; return; }
+    tbody.innerHTML = grades.map(g => {
+      const m = Utils.getMention(g.final_mark);
+      const resit = g.oral_resit !== null ? g.oral_resit : (g.written_resit !== null ? g.written_resit : null);
+      const pct = g.final_mark !== null ? (parseFloat(g.final_mark) / 20) * 100 : 0;
+      const barCls = g.final_mark >= 10 ? 'pass' : (g.final_mark >= 8 ? 'warn' : 'fail');
+      const coef = _coefOf(g);
+      return `<tr>
+        <td class="fw-600 text-primary">${Utils.esc(g.module_name)}</td>
+        <td>${coef}</td>
+        <td><span class="badge badge-muted">S${g.semester}</span></td>
+        <td>${g.midterm_mark !== null ? parseFloat(g.midterm_mark).toFixed(2) : '—'}</td>
+        <td>${g.continuous_assessment_mark !== null ? parseFloat(g.continuous_assessment_mark).toFixed(2) : '—'}</td>
+        <td>${g.final_exam_mark !== null ? parseFloat(g.final_exam_mark).toFixed(2) : '—'}</td>
+        <td>${resit !== null ? '<span class="fw-600" style="color:#1565c0;">' + parseFloat(resit).toFixed(2) + '</span>' : '—'}</td>
+        <td>
+          ${g.final_mark !== null ? `<span class="fw-700 text-primary">${parseFloat(g.final_mark).toFixed(2)}</span>` : '<span class="text-muted">Pending</span>'}
+          ${g.final_mark !== null ? `<div class="progress-bg"><div class="progress-fill grade-bar ${barCls}" style="width:${pct}%;"></div></div>` : ''}
+        </td>
+        <td><span class="badge ${m.cls}">${m.label}</span></td>
+        <td><a href="grade-detail.html?module=${g.module_id}" class="btn-outline primary sm">Detail →</a></td>
+      </tr>`;}).join('');
+  }
+  loadGrades();
+
+  // ─── PDF: Transcript ────────────────────────────────────────
+  function exportTranscriptPDF() {
+    if (!_allGrades || _allGrades.length === 0) {
+      Utils.toast('No grades to export.', 'warning');
+      return;
+    }
+    if (typeof window.jspdf === 'undefined') {
+      Utils.toast('Loading PDF library…', 'info');
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+      s.onload = _buildTranscript;
+      document.head.appendChild(s);
+    } else {
+      _buildTranscript();
+    }
+  }
+
+  function _buildTranscript() {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const session = Session.get();
+    const u       = session?.user || {};
+    const name    = u.full_name || u.username || 'Student';
+    // Build rows from BOTH the year filter and the semester filter so the
+    // transcript matches exactly what the user sees on screen.
+    const yearId  = parseInt(document.getElementById('grade-year-filter').value);
+    const sem     = parseInt(document.getElementById('grade-sem-filter').value);
+    let rows = _allGrades;
+    if (yearId !== 0) rows = rows.filter(g => Number(g.year_id) === yearId);
+    if (sem    !== 0) rows = rows.filter(g => Number(g.semester) === sem);
+    const period  = rows[0]?.academic_period || '';
+
+    // ─ Header band (matches the maroon brand) ─
+    doc.setFillColor(118, 28, 57);
+    doc.rect(0, 0, 210, 28, 'F');
+    doc.setTextColor(255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text('UniVerse', 14, 13);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(11);
+    doc.text('Academic Transcript', 14, 21);
+
+    // ─ Student block ─
+    doc.setTextColor(20);
+    doc.setFontSize(11);
+    let y = 40;
+    doc.setFont('helvetica', 'bold'); doc.text('Student:', 14, y);
+    doc.setFont('helvetica', 'normal'); doc.text(String(name), 35, y);
+    y += 6;
+    if (period) {
+      doc.setFont('helvetica', 'bold'); doc.text('Period:', 14, y);
+      doc.setFont('helvetica', 'normal'); doc.text(period, 35, y);
+      y += 6;
+    }
+    doc.setFont('helvetica', 'bold'); doc.text('Issued:', 14, y);
+    doc.setFont('helvetica', 'normal'); doc.text(new Date().toLocaleDateString(), 35, y);
+    y += 10;
+
+    // ─ Table header ─
+    doc.setFillColor(243, 244, 246);
+    doc.rect(14, y - 4, 182, 8, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('Module',          16, y + 1);
+    doc.text('Coef.',           110, y + 1);
+    doc.text('Sem.',            125, y + 1);
+    doc.text('Final / 20',      140, y + 1);
+    doc.text('Result',          168, y + 1);
+    y += 8;
+
+    // ─ Rows ─
+    doc.setFont('helvetica', 'normal');
+    let totalCoef = 0, weighted = 0;
+    rows.forEach(g => {
+      if (y > 280) { doc.addPage(); y = 20; }
+      const final  = g.final_mark !== null ? parseFloat(g.final_mark).toFixed(2) : '—';
+      const mention = g.final_mark !== null ? Utils.getMention(g.final_mark).label : 'Pending';
+      const coef = _coefOf(g);
+      doc.text(String(g.module_name || '').slice(0, 60), 16, y + 1);
+      doc.text(String(coef),                            110, y + 1);
+      doc.text('S' + g.semester,                        125, y + 1);
+      doc.text(final,                                   140, y + 1);
+      doc.text(mention,                                 168, y + 1);
+      y += 6;
+      if (g.final_mark !== null) {
+        totalCoef += coef;
+        weighted  += parseFloat(g.final_mark) * coef;
+      }
+    });
+
+    // ─ Summary ─
+    y += 6;
+    doc.setDrawColor(220);
+    doc.line(14, y, 196, y);
+    y += 8;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    if (totalCoef > 0) {
+      const avg = (weighted / totalCoef).toFixed(2);
+      const m   = Utils.getMention(weighted / totalCoef);
+      doc.text(`Weighted Average: ${avg} / 20`, 14, y);
+      doc.text(`Standing: ${m.label}`, 130, y);
+    } else {
+      doc.text('No final marks available yet.', 14, y);
+    }
+
+    // ─ Footer ─
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(120);
+    doc.text(
+      'This document is system-generated. For an official transcript, contact the registrar.',
+      14, 290
+    );
+
+    const fname = `transcript-${(u.username || 'student')}-${Date.now()}.pdf`;
+    doc.save(fname);
+
+    // Audit log — best effort, never blocks the download
+    API.exports.log('transcript', 'pdf').catch(() => {});
+    Utils.toast('Transcript downloaded.', 'success');
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grading Queue — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .queue-section {
+      margin-bottom: 24px;
+    }
+    .queue-section-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 0 10px; border-bottom: 1px solid var(--border, #e5e7eb);
+      margin-bottom: 8px;
+    }
+    .queue-section-title {
+      font-size: 1.05em; font-weight: 600; color: var(--primary);
+    }
+    .queue-section-meta {
+      font-size: 0.78em; color: var(--text-muted, #6b7280);
+    }
+    .queue-row {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 12px; border-radius: 8px;
+      transition: background 0.1s;
+    }
+    .queue-row:hover { background: var(--surface-2, #f9fafb); }
+    .queue-avatar {
+      width: 36px; height: 36px; border-radius: 50%;
+      background: var(--primary); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 0.85em; flex-shrink: 0;
+    }
+    .queue-meta {
+      flex: 1; min-width: 0;
+    }
+    .queue-student-name {
+      font-weight: 600; font-size: 0.95em;
+    }
+    .queue-submitted {
+      font-size: 0.78em; color: var(--text-muted, #6b7280);
+    }
+    .late-badge {
+      display: inline-block; font-size: 0.7em; font-weight: 700;
+      background: #fef3c7; color: #92400e;
+      padding: 1px 7px; border-radius: 6px; margin-left: 4px;
+    }
+    .empty-state {
+      text-align: center; padding: 60px 20px;
+      color: var(--text-muted, #6b7280);
+    }
+    .empty-state .big { font-size: 3em; margin-bottom: 12px; opacity: 0.4; }
+    .top-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 16px;
+    }
+    .seg-toggle {
+      display: inline-flex; gap: 0; border: 1px solid var(--border, #e5e7eb);
+      border-radius: 8px; overflow: hidden;
+    }
+    .seg-toggle button {
+      background: transparent; border: none; padding: 6px 12px;
+      cursor: pointer; font-size: 0.85em; color: #555;
+    }
+    .seg-toggle button.active { background: var(--primary); color: #fff; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+      <div class="page-header mb-3">
+        <h1 class="page-title">Grading Queue</h1>
+        <p class="page-subtitle">Submissions across your assignments that are waiting for a grade.</p>
+      </div>
+
+      <div class="card">
+        <div class="top-bar">
+          <div id="queue-stats" class="text-muted text-sm"></div>
+          <div class="seg-toggle">
+            <button id="view-by-newest"     class="active" onclick="setView('newest')">Newest first</button>
+            <button id="view-by-assignment"               onclick="setView('assignment')">Group by assignment</button>
+          </div>
+        </div>
+        <div id="queue-results"></div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Grading Queue')) throw new Error('Auth failed');
+
+let _queue = [];
+let _view = 'newest';   // 'newest' | 'assignment'
+
+async function load() {
+  try {
+    _queue = await API.assignments.gradingQueue();
+  } catch (e) {
+    document.getElementById('queue-results').innerHTML =
+      '<div class="empty-state">Could not load the grading queue.</div>';
+    return;
+  }
+  render();
+}
+
+function setView(v) {
+  _view = v;
+  document.getElementById('view-by-newest').classList.toggle('active',     v === 'newest');
+  document.getElementById('view-by-assignment').classList.toggle('active', v === 'assignment');
+  render();
+}
+
+function render() {
+  document.getElementById('queue-stats').textContent =
+    _queue.length === 0 ? 'Nothing to grade right now.' : `${_queue.length} ungraded submission${_queue.length === 1 ? '' : 's'}`;
+
+  const root = document.getElementById('queue-results');
+  if (_queue.length === 0) {
+    root.innerHTML = `
+      <div class="empty-state">
+        <div class="big">🎉</div>
+        <div>You're all caught up — no submissions waiting for a grade.</div>
+      </div>`;
+    return;
+  }
+
+  if (_view === 'newest') {
+    // Backend already returns newest-first.
+    root.innerHTML = `<div>${_queue.map(rowHtml).join('')}</div>`;
+    return;
+  }
+
+  // Group by assignment_id, preserving the first-encounter ordering.
+  const groups = new Map();
+  for (const s of _queue) {
+    if (!groups.has(s.assignment_id)) groups.set(s.assignment_id, []);
+    groups.get(s.assignment_id).push(s);
+  }
+  root.innerHTML = [...groups.entries()].map(([aid, rows]) => {
+    const head = rows[0];
+    return `
+      <div class="queue-section">
+        <div class="queue-section-header">
+          <div>
+            <div class="queue-section-title">${Utils.esc(head.assignment_title)}</div>
+            <div class="queue-section-meta">${Utils.esc(head.module_name || 'Module')} · max ${head.max_points || 20}</div>
+          </div>
+          <div class="queue-section-meta">${rows.length} pending</div>
+        </div>
+        ${rows.map(rowHtml).join('')}
+      </div>`;
+  }).join('');
+}
+
+function rowHtml(s) {
+  const initials = (s.student_name || '?').split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  return `
+    <div class="queue-row" onclick="openAssignment(${s.assignment_id})">
+      <div class="queue-avatar">${Utils.esc(initials)}</div>
+      <div class="queue-meta">
+        <div class="queue-student-name">
+          ${Utils.esc(s.student_name)}
+          ${s.is_late ? '<span class="late-badge">LATE</span>' : ''}
+        </div>
+        <div class="queue-submitted">
+          Submitted ${Utils.timeAgo(s.submitted_at)}
+          ${_view === 'newest' ? ' · ' + Utils.esc(s.assignment_title || '') : ''}
+        </div>
+      </div>
+      <button class="btn-primary auto-w" onclick="event.stopPropagation();openAssignment(${s.assignment_id})">Grade</button>
+    </div>`;
+}
+
+function openAssignment(assignmentId) {
+  // The assignments page reads ?assignment_id=… from the URL and opens that detail.
+  window.location.href = `assignments.html?assignment_id=${assignmentId}`;
+}
+
+load();
+</script>
+</body>
+</html>

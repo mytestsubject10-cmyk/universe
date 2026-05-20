@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Timetable — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    /* ── Timetable grid overrides ─────────────────────────────────────────────
+       The base .tt-grid in style.css uses absolute-positioned events inside
+       1-hour cells, which causes events to visually leak into adjacent cells
+       and misalign with the time labels (see screenshot). We replace that
+       with proper CSS Grid placement: one row per HALF-HOUR slot, events
+       become grid children that span exactly the rows they cover. */
+    #tt-container .tt-grid {
+      display: grid;
+      grid-template-columns: 72px repeat(6, 1fr);
+      /* One row per 15 MINUTES.
+         Real class slots in this app are 90-min sessions starting on clean
+         15-min boundaries (08:00, 09:45, 11:30, 13:00, 14:45, 16:30) with
+         a 15-min gap between them. Using 15-min rows lets every session
+         be placed at its exact row, with NO ROUNDING — which removes the
+         false overlaps that were forcing back-to-back classes (e.g. 8:00–
+         9:30 then 9:45–11:15) to render side-by-side.
+         24px × 4 = 96px per hour. A 90-min class spans 6 rows = 144px. */
+      grid-auto-rows: 24px;
+      column-gap: 1px;
+      row-gap: 0;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    /* Hour label cells — placed once per hour, spanning 2 half-hour rows.
+       align-items: flex-start + padding-top puts the label at the top of
+       its slot, so 9:00 sits at the line between 8:30 and 9:00. */
+    #tt-container .tt-time {
+      grid-column: 1;
+      background: var(--secondary-light);
+      padding: 8px;
+      text-align: center;
+      font-size: 0.75em;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    /* Background cell — drawn ONLY for half-hour slots not covered by an
+       event, so events don't have empty cells underneath them creating
+       z-index / overflow issues. */
+    #tt-container .tt-cell {
+      background: white;
+      min-height: 0;
+      border-bottom: 1px solid var(--border);
+      position: static;       /* override base .tt-cell { position:relative } */
+    }
+    /* Event — placed via grid-column + grid-row span. NOT absolute, so it
+       cannot overflow into other cells. Lane-based left/width are applied
+       via inline style to split overlapping events side-by-side. */
+    #tt-container .tt-event {
+      position: relative;
+      inset: auto;
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 0.78em;
+      font-weight: 600;
+      color: white;
+      overflow: hidden;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      align-self: stretch;
+    }
+    /* Office Hours panel — shown below the weekly timetable.
+       Teachers get an editable table, students/admins get a read-only list. */
+    .oh-section { margin-top: 24px; }
+    .oh-card-title {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 12px;
+    }
+    .oh-card-title h3 { margin: 0; }
+    .oh-table {
+      width: 100%; border-collapse: collapse; font-size: 0.92em;
+    }
+    .oh-table th, .oh-table td {
+      padding: 10px 12px; text-align: left; border-bottom: 1px solid #eee;
+    }
+    .oh-table th {
+      font-weight: 600; color: var(--text-muted, #666);
+      font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.5px;
+    }
+    .oh-table tr:last-child td { border-bottom: none; }
+    .oh-empty {
+      padding: 18px; text-align: center; color: var(--text-muted, #666);
+      font-size: 0.92em;
+    }
+    .oh-form-row {
+      display: grid;
+      grid-template-columns: 1.1fr 0.8fr 0.8fr 1.4fr auto;
+      gap: 8px; align-items: end;
+      padding: 12px; background: #faf7f8;
+      border-radius: 6px; margin-bottom: 12px;
+    }
+    .oh-form-row .form-group { margin-bottom: 0; }
+    .oh-form-row label { font-size: 0.78em; color: var(--text-muted, #666); }
+    .oh-form-row input, .oh-form-row select {
+      padding: 7px 9px; font-size: 0.9em;
+    }
+    .oh-actions { display: flex; gap: 6px; }
+    .oh-icon-btn {
+      background: none; border: 1px solid #ddd;
+      width: 30px; height: 30px; border-radius: 5px;
+      cursor: pointer; font-size: 0.95em;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .oh-icon-btn:hover { background: #f4f1f3; }
+    .oh-icon-btn.danger { color: #b3261e; border-color: #f4caca; }
+    .oh-icon-btn.danger:hover { background: #fdecec; }
+    .oh-teacher-block {
+      padding: 14px 0; border-bottom: 1px solid #eee;
+    }
+    .oh-teacher-block:last-child { border-bottom: none; }
+    .oh-teacher-name {
+      font-weight: 600; color: var(--primary); margin-bottom: 6px;
+    }
+    .oh-slot-line {
+      display: flex; gap: 14px; flex-wrap: wrap;
+      font-size: 0.9em; color: #444;
+      padding: 4px 0;
+    }
+    .oh-slot-line .day { font-weight: 600; min-width: 80px; }
+    @media (max-width: 720px) {
+      .oh-form-row { grid-template-columns: 1fr 1fr; }
+      .oh-form-row .oh-actions { grid-column: 1 / -1; }
+    }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="flex justify-between items-center mb-3">
+        <div class="tab-bar" style="margin-bottom:0;border:none;">
+          <div class="tab-item active" onclick="setWeekOffset(0,this)">This Week</div>
+          <div class="tab-item" onclick="setWeekOffset(1,this)">Next Week</div>
+        </div>
+        <div class="flex gap-2">
+          <button class="btn-outline primary sm" onclick="exportTimetablePDF()">Export PDF</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div id="tt-container">
+          <div style="padding:16px;">
+            <div class="skel-text-md" style="width:100%;height:48px;margin-bottom:6px;"></div>
+            <div class="skel-text-md" style="width:100%;height:48px;margin-bottom:6px;"></div>
+            <div class="skel-text-md" style="width:100%;height:48px;margin-bottom:6px;"></div>
+            <div class="skel-text-md" style="width:100%;height:48px;margin-bottom:6px;"></div>
+            <div class="skel-text-md" style="width:100%;height:48px;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="flex gap-2 mt-3">
+        <span style="display:flex;align-items:center;gap:6px;font-size:0.82em;color:#555;"><span style="width:14px;height:14px;background:var(--primary);border-radius:3px;display:inline-block;"></span>Lecture</span>
+        <span style="display:flex;align-items:center;gap:6px;font-size:0.82em;color:#555;"><span style="width:14px;height:14px;background:#1565c0;border-radius:3px;display:inline-block;"></span>Tutorial</span>
+        <span style="display:flex;align-items:center;gap:6px;font-size:0.82em;color:#555;"><span style="width:14px;height:14px;background:#2e7d32;border-radius:3px;display:inline-block;"></span>Practical</span>
+      </div>
+
+      <!-- Office Hours panel — content + visibility set by office-hours.js below -->
+      <section class="oh-section" id="oh-section" style="display:none;">
+        <div class="card">
+          <div class="oh-card-title">
+            <h3 class="serif text-primary" id="oh-title">Office Hours</h3>
+          </div>
+          <div id="oh-body">
+            <div class="skel-text-md" style="width:60%;"></div>
+            <div class="skel-text-md" style="width:80%;"></div>
+            <div class="skel-text-md" style="width:50%;"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+  <script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+<script>
+// ─────────────────────────────────────────────────────────────────────────
+// IIFE scope.
+//
+// The SPA Router (in app.js) re-executes this inline script every time the
+// user navigates back to timetable.html. Top-level `const` declarations
+// would clash with the previous run's bindings ("Identifier 'DAYS' has
+// already been declared") and throw a SyntaxError BEFORE loadTimetable()
+// could run — that's why the page would sit on its skeletons until the
+// user did a hard reload.
+//
+// Wrapping everything in an IIFE gives each navigation its own scope.
+// Functions referenced from inline `onclick=` handlers in the markup
+// (openSidebar, setWeekOffset, exportTimetablePDF, ohDeleteSlot, …) are
+// explicitly attached to `window` below.
+// ─────────────────────────────────────────────────────────────────────────
+(function () {
+
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+window.openSidebar  = openSidebar;
+window.closeSidebar = closeSidebar;
+
+  if (!App.init('Weekly Timetable')) throw new Error('Auth failed');
+  const DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  // HOURS labels the top of each hour. With 15-min row grid (4 rows / hour),
+  // showing 10 labels (08:00..17:00) gives 40 quarter-hour rows, covering
+  // 08:00–18:00 — enough for the 16:30–18:00 evening slot to fit completely.
+  const HOURS = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00'];
+  const DAY_LABELS = ['Mon','Tue','Wed','Thu','Fri','Sat'];
+
+  function setWeekOffset(offset, el) {
+    document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+    el.classList.add('active');
+    renderTimetable(window._ttSlots || [], offset);
+  }
+
+  /**
+   * Convert "HH:MM" to a 15-minute row offset from 08:00.
+   * 08:00 -> 0, 08:15 -> 1, 09:00 -> 4, 09:45 -> 7, etc.
+   * Slots in this app start and end on clean 15-min boundaries so this
+   * is exact — no rounding needed.
+   */
+  function timeToRow15(t) {
+    const [h, m] = t.split(':').map(Number);
+    return (h - 8) * 4 + Math.round(m / 15);
+  }
+
+  async function loadTimetable() {
+    // Even if the API hangs or returns garbage, the skeleton must come down.
+    // Previously a silent .catch() on the outer promise meant errors only
+    // surfaced as a toast and the skeleton stayed forever — leaving the
+    // user staring at five grey bars until they hit reload. We now:
+    //   1. Try the fetch.
+    //   2. Default to an empty array on failure so renderTimetable runs.
+    //   3. Show the error inline (not just as a toast) so the user knows
+    //      the load actually finished.
+    let slots = [];
+    try {
+      slots = await API.timetable.getMy();
+      if (!Array.isArray(slots)) slots = [];
+    } catch (err) {
+      console.error('timetable load failed', err);
+      const c = document.getElementById('tt-container');
+      if (c) c.innerHTML =
+        `<div style="padding:48px 16px;text-align:center;color:var(--text-muted);">
+          <div style="font-size:1.6em;margin-bottom:8px;">⚠️</div>
+          <div>Could not load your timetable.</div>
+          <button class="btn-outline sm" style="margin-top:14px;"
+                  onclick="loadTimetable()">Retry</button>
+        </div>`;
+      Utils.toast('Failed to load timetable.', 'error');
+      return;
+    }
+    window._ttSlots = slots;
+    renderTimetable(slots, 0);
+  }
+
+  /**
+   * Render the weekly grid.
+   *
+   * Grid model:
+   *   - Column 1: hour-label column (72px). Each hour label spans 4 rows
+   *     (one row per 15 min), centred on the hour line.
+   *   - Columns 2..7: one per weekday (Mon..Sat).
+   *   - Row 1: header row with day names.
+   *   - Rows 2..N: 15-minute slots starting at 08:00. HOURS.length hours
+   *     × 4 = (HOURS.length * 4) rows of grid space.
+   *
+   * Each event is placed at:
+   *     grid-column: 2 + day_index
+   *     grid-row:    2 + start15 / span (end15 - start15)
+   * where start15/end15 are the 15-min row offsets from 08:00.
+   *
+   * Because real slot boundaries are on 15-min ticks, two consecutive
+   * sessions (e.g. 08:00–09:30 then 09:45–11:15) occupy DIFFERENT, NON-
+   * OVERLAPPING rows. No lane-packer is needed and back-to-back classes
+   * always stack vertically.
+   */
+  function renderTimetable(slots, weekOffset) {
+    const container = document.getElementById('tt-container');
+    const ROWS_PER_HOUR = 4;
+    const TOTAL_ROWS = HOURS.length * ROWS_PER_HOUR; // e.g. 10h × 4 = 40
+
+    // 1) Header row.
+    let html = `<div class="tt-grid">`;
+    html += `<div class="tt-head">Time</div>`;
+    DAYS.forEach((d, i) => html += `<div class="tt-head">${DAY_LABELS[i]}</div>`);
+
+    // 2) Hour labels — one per hour, each spanning ROWS_PER_HOUR (=4) 15-min rows.
+    HOURS.forEach((hour, hi) => {
+      const row = 2 + hi * ROWS_PER_HOUR;
+      html += `<div class="tt-time"
+                    style="grid-row:${row} / span ${ROWS_PER_HOUR};">
+                ${Utils.formatTime(hour)}
+              </div>`;
+    });
+
+    // 3) Background cells — one per (day × hour) since the row=4-deep cells
+    //    look like the original hour grid visually. Cells that are fully
+    //    covered by an event are omitted to avoid drawing under them.
+    const covered = new Set();
+    slots.forEach(ev => {
+      const s = timeToRow15(ev.start_time);
+      const e = timeToRow15(ev.end_time);
+      const dayIdx = DAYS.indexOf(ev.day_of_week);
+      if (dayIdx < 0) return;
+      // Mark each hour-cell as covered if any of its 4 quarter-rows are
+      // covered by the event. This keeps the background neat.
+      for (let r = s; r < e; r++) {
+        const hourIdx = Math.floor(r / ROWS_PER_HOUR);
+        covered.add(dayIdx + ':' + hourIdx);
+      }
+    });
+    for (let hi = 0; hi < HOURS.length; hi++) {
+      for (let d = 0; d < DAYS.length; d++) {
+        if (covered.has(d + ':' + hi)) continue;
+        const row = 2 + hi * ROWS_PER_HOUR;
+        html += `<div class="tt-cell"
+                      style="grid-column:${2 + d};
+                             grid-row:${row} / span ${ROWS_PER_HOUR};"></div>`;
+      }
+    }
+
+    // 4) Events — placed at their EXACT 15-min row offsets. Because slots
+    //    don't actually overlap in time (the DB's exclusion constraints
+    //    guarantee this per section, and real days have clean 15-min gaps),
+    //    no lane-packing is needed: every event gets the full column width.
+    slots.forEach(ev => {
+      const startRow15 = timeToRow15(ev.start_time);
+      const endRow15   = timeToRow15(ev.end_time);
+      const span = endRow15 - startRow15;
+      if (span <= 0) return;
+      const dayIdx = DAYS.indexOf(ev.day_of_week);
+      if (dayIdx < 0) return;
+
+      const col = 2 + dayIdx;
+      const row = 2 + startRow15;
+
+      html += `<div class="tt-event ${ev.session_type}"
+                    style="grid-column:${col};
+                           grid-row:${row} / span ${span};
+                           margin:2px 3px;
+                           box-sizing:border-box;">
+        <div class="tt-event-title">${Utils.esc(ev.module_name || '')}</div>
+        <div class="tt-event-sub">${Utils.esc(ev.room_name || '')}</div>
+        <div class="tt-event-sub">${Utils.formatTime(ev.start_time)}–${Utils.formatTime(ev.end_time)}</div>
+      </div>`;
+    });
+
+    html += `</div>`;
+    container.innerHTML = html;
+  }
+  // Expose on window so the inline `onclick="loadTimetable()"` retry
+  // button (rendered by the error branch above) and the SPA Router
+  // (which re-executes this script after a page swap) can both find it.
+  window.loadTimetable = loadTimetable;
+  loadTimetable();
+
+  function exportTimetablePDF() {
+    if (!window._ttSlots || window._ttSlots.length === 0) {
+      Utils.toast('No timetable data to export.', 'warning');
+      return;
+    }
+    if (typeof window.jspdf === 'undefined') {
+      Utils.toast('Loading PDF library…', 'info');
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+      s.onload = _buildPDF;
+      document.head.appendChild(s);
+    } else {
+      _buildPDF();
+    }
+  }
+
+  function _buildPDF() {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+    const slots = window._ttSlots || [];
+
+    const days    = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    const dayAbbr = ['MON','TUE','WED','THU','FRI','SAT'];
+    const hours   = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00'];
+    const norm    = t => (t || '').substring(0, 5);
+
+    // Session type → colour (exhaustive, lowercase)
+    const TYPE_COLOR = {
+      lecture: [124, 29,  46], cours: [124, 29, 46], cm: [124, 29, 46],
+      td:      [37,  99, 235], tutorial: [37, 99, 235],
+      tp:      [22, 163,  74], practical: [22, 163, 74], lab: [22, 163, 74],
+    };
+    // Accent stripe: slightly darker shade of the same hue
+    const TYPE_ACCENT = {
+      lecture: [90, 15, 30],  cours: [90, 15, 30],  cm: [90, 15, 30],
+      td:      [20, 65, 180], tutorial: [20, 65, 180],
+      tp:      [14, 110, 50], practical: [14, 110, 50], lab: [14, 110, 50],
+    };
+    function sessionColor(t) { return TYPE_COLOR[(t||'').toLowerCase()]  || [22,163,74]; }
+    function accentColor(t)  { return TYPE_ACCENT[(t||'').toLowerCase()] || [14,110,50]; }
+
+    function fmtTime(t) {
+      const [h, m] = t.split(':').map(Number);
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      const h12  = h > 12 ? h - 12 : (h === 0 ? 12 : h);
+      return `${h12}:${m.toString().padStart(2,'0')} ${ampm}`;
+    }
+
+    // ── Layout: fixed compact rowH matching HTML density ─────────────────────────
+    const pageW = 297, pageH = 210;
+    const mX = 8, mY = 6;
+    const titleH  = 9;   // title
+    const headerH = 8;   // column header row
+    const legendH = 8;   // bottom legend
+    const rowH    = 15;  // fixed compact row height — matches HTML proportions
+    const timeW   = 22;  // wide enough for "10:00 AM"
+    const colW    = (pageW - mX * 2 - timeW) / days.length;
+    const gridX   = mX;
+    const gridY   = mY + titleH;
+    // Total grid height = headerH + hours.length * rowH = 8 + 11*15 = 173 mm
+    // Total page usage  = mY + titleH + 173 + legendH + mY = 204 mm ✓ fits A4 landscape
+
+    // ── Title ─────────────────────────────────────────────────────────────────────
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(124, 29, 46);
+    doc.text('Weekly Timetable', gridX, mY + 6);
+
+    // ── Column headers ────────────────────────────────────────────────────────────
+    // TIME cell
+    doc.setFillColor(124, 29, 46);
+    doc.setDrawColor(100, 15, 30);
+    doc.rect(gridX, gridY, timeW, headerH, 'FD');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(255,255,255);
+    doc.text('TIME', gridX + timeW / 2, gridY + 5, { align: 'center' });
+
+    // Day cells
+    dayAbbr.forEach((label, i) => {
+      const x = gridX + timeW + i * colW;
+      doc.setFillColor(124, 29, 46);
+      doc.setDrawColor(100, 15, 30);
+      doc.rect(x, gridY, colW, headerH, 'FD');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(255,255,255);
+      doc.text(label, x + colW / 2, gridY + 5, { align: 'center' });
+    });
+
+    // ── Hour rows (grid background, drawn first) ──────────────────────────────────
+    hours.forEach((hour, hi) => {
+      const y = gridY + headerH + hi * rowH;
+
+      // Time label cell
+      doc.setFillColor(hi % 2 === 0 ? 246 : 250, hi % 2 === 0 ? 246 : 250, hi % 2 === 0 ? 246 : 250);
+      doc.setDrawColor(210, 210, 210);
+      doc.rect(gridX, y, timeW, rowH, 'FD');
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(6); doc.setTextColor(110, 110, 110);
+      // Align label to top of cell, matching HTML
+      doc.text(fmtTime(hour), gridX + timeW / 2, y + 4.5, { align: 'center' });
+
+      // Day cells
+      days.forEach((_, di) => {
+        const x = gridX + timeW + di * colW;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(210, 210, 210);
+        doc.rect(x, y, colW, rowH, 'FD');
+      });
+    });
+
+    // ── Events (drawn on top of grid — spans multiple rows cleanly) ───────────────
+    slots.forEach(ev => {
+      const dayIdx  = days.indexOf(ev.day_of_week);
+      if (dayIdx === -1) return;
+      const startNorm = norm(ev.start_time);
+      const endNorm   = norm(ev.end_time);
+
+      const [sh, sm] = startNorm.split(':').map(Number);
+      const [eh, em] = endNorm.split(':').map(Number);
+      const durationH = (eh * 60 + em - (sh * 60 + sm)) / 60;
+
+      // Compute fractional-hour offset from the grid's start (08:00).
+      // This handles any start time (e.g. 08:30 → 0.5) and any duration.
+      const GRID_START_HOUR = 8;
+      const startOffset = sh - GRID_START_HOUR + sm / 60;
+      const endOffset   = eh - GRID_START_HOUR + em / 60;
+
+      // Skip if entirely outside the visible grid (08:00 – 08:00+hours.length)
+      if (endOffset <= 0 || startOffset >= hours.length) return;
+
+      const evX = gridX + timeW + dayIdx * colW + 1;
+      const evY = gridY + headerH + startOffset * rowH + 1;
+      const evW = colW - 2;
+      const evH = durationH * rowH - 2;  // spans full duration
+
+      const bg  = sessionColor(ev.session_type);
+      const acc = accentColor(ev.session_type);
+
+      // Main body (no rounded corners — avoids all corner-patch artifacts)
+      doc.setFillColor(bg[0], bg[1], bg[2]);
+      doc.rect(evX, evY, evW, evH, 'F');
+
+      // Left accent stripe — darker shade of same colour, clean rect
+      const stripeW = 3;
+      doc.setFillColor(acc[0], acc[1], acc[2]);
+      doc.rect(evX, evY, stripeW, evH, 'F');
+
+      // Event text — starts after the accent stripe
+      doc.setTextColor(255, 255, 255);
+      const textX = evX + stripeW + 1.5;
+      const textW = evW - stripeW - 2.5;
+      let textY = evY + 4.5;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6);
+      const nameLines = doc.splitTextToSize(ev.module_name || '', textW);
+      nameLines.slice(0, 2).forEach(line => { doc.text(line, textX, textY); textY += 3.5; });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5.5);
+      if (ev.room_name) {
+        doc.text(ev.room_name, textX, textY); textY += 3.2;
+      }
+      doc.text(`${fmtTime(startNorm)}–${fmtTime(endNorm)}`, textX, textY);
+    });
+
+    // ── Legend at bottom ──────────────────────────────────────────────────────────
+    const legendY = gridY + headerH + hours.length * rowH + 3;
+    const legend  = [
+      { label: 'Lecture',   color: [124,  29,  46] },
+      { label: 'Tutorial',  color: [37,   99, 235] },
+      { label: 'Practical', color: [22,  163,  74] },
+    ];
+    legend.forEach((item, i) => {
+      const lx = gridX + i * 38;
+      doc.setFillColor(item.color[0], item.color[1], item.color[2]);
+      doc.rect(lx, legendY, 5, 3.5, 'F');
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(80, 80, 80);
+      doc.text(item.label, lx + 6.5, legendY + 2.8);
+    });
+
+    doc.save('timetable.pdf');
+    API.exports.log('timetable', 'pdf').catch(() => {});
+    Utils.toast('PDF downloaded!', 'success');
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // Office Hours panel
+  //
+  // - TEACHERs see an editable list of their own slots, with a small
+  //   inline form for adding new ones.
+  // - STUDENTs (and ADMINs viewing the all-timetable) see a read-only
+  //   list grouped by teacher, derived from the teachers in their
+  //   timetable.
+  // - DEVELOPERs and admins-with-no-relevant-teachers see nothing —
+  //   the section is hidden so it doesn't clutter the page.
+  // ─────────────────────────────────────────────────────────────
+  const OH_DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  const OH_DAY_ORDER = Object.fromEntries(OH_DAYS.map((d, i) => [d, i]));
+
+  function ohSortSlots(slots) {
+    return [...slots].sort((a, b) => {
+      const da = OH_DAY_ORDER[a.day_of_week] ?? 99;
+      const db = OH_DAY_ORDER[b.day_of_week] ?? 99;
+      if (da !== db) return da - db;
+      return (a.start_time || '').localeCompare(b.start_time || '');
+    });
+  }
+
+  function ohShow() {
+    document.getElementById('oh-section').style.display = '';
+  }
+
+  // ── Teacher view ─────────────────────────────────────────────
+  async function ohRenderTeacher() {
+    document.getElementById('oh-title').textContent = 'My Office Hours';
+    ohShow();
+    const body = document.getElementById('oh-body');
+
+    let slots;
+    try {
+      slots = await API.officeHours.listMine();
+    } catch (e) {
+      body.innerHTML = `<div class="oh-empty">Failed to load: ${Utils.esc(e.message)}</div>`;
+      return;
+    }
+    slots = ohSortSlots(slots);
+
+    // Form (always present) + table (if any rows).
+    const formHtml = `
+      <div class="oh-form-row">
+        <div class="form-group">
+          <label>Day</label>
+          <select id="oh-new-day" class="form-control">
+            ${OH_DAYS.map(d => `<option value="${d}">${d}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Start</label>
+          <input type="time" id="oh-new-start" class="form-control" value="14:00">
+        </div>
+        <div class="form-group">
+          <label>End</label>
+          <input type="time" id="oh-new-end" class="form-control" value="15:00">
+        </div>
+        <div class="form-group">
+          <label>Location</label>
+          <input type="text" id="oh-new-loc" class="form-control" maxlength="50" placeholder="e.g. Office B-204">
+        </div>
+        <div class="oh-actions">
+          <button class="btn-primary auto-w" id="oh-add-btn" style="height:36px;">+ Add</button>
+        </div>
+      </div>
+    `;
+
+    const rowsHtml = slots.length === 0
+      ? `<div class="oh-empty">No office hours set yet. Add your first slot above.</div>`
+      : `<div class="table-wrap" style="border:none;"><table class="oh-table">
+          <thead>
+            <tr><th>Day</th><th>Start</th><th>End</th><th>Location</th><th></th></tr>
+          </thead>
+          <tbody>
+            ${slots.map(s => `
+              <tr data-id="${s.office_hour_id}">
+                <td>${Utils.esc(s.day_of_week || '—')}</td>
+                <td>${s.start_time ? Utils.formatTime(s.start_time) : '—'}</td>
+                <td>${s.end_time   ? Utils.formatTime(s.end_time)   : '—'}</td>
+                <td>${Utils.esc(s.location || '—')}</td>
+                <td class="oh-actions">
+                  <button class="oh-icon-btn danger" title="Delete"
+                          onclick="ohDeleteSlot(${s.office_hour_id})">×</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table></div>`;
+
+    body.innerHTML = formHtml + rowsHtml;
+    document.getElementById('oh-add-btn').addEventListener('click', ohAddSlot);
+  }
+
+  async function ohAddSlot() {
+    const btn = document.getElementById('oh-add-btn');
+    const day   = document.getElementById('oh-new-day').value;
+    const start = document.getElementById('oh-new-start').value;
+    const end   = document.getElementById('oh-new-end').value;
+    const loc   = document.getElementById('oh-new-loc').value.trim();
+    if (!start || !end) {
+      return Utils.toast('Start and end time are required.', 'warning');
+    }
+    if (end <= start) {
+      return Utils.toast('End time must be after start time.', 'warning');
+    }
+
+    btn.disabled = true;
+    try {
+      await API.officeHours.create({
+        day_of_week: day,
+        start_time:  start,
+        end_time:    end,
+        location:    loc || null
+      });
+      Utils.toast('Office hour added.', 'success');
+      // Clear location only — keep day/times so adding several in a row is fast.
+      document.getElementById('oh-new-loc').value = '';
+      await ohRenderTeacher();
+    } catch (e) {
+      Utils.toast(e.message || 'Failed to add.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // Exposed on window so the inline `onclick=` handler can call it.
+  window.ohDeleteSlot = async function(id) {
+    if (!confirm('Delete this office hour slot?')) return;
+    try {
+      await API.officeHours.delete(id);
+      Utils.toast('Removed.', 'success');
+      await ohRenderTeacher();
+    } catch (e) {
+      Utils.toast(e.message || 'Failed to delete.', 'error');
+    }
+  };
+
+  // ── Student / non-teacher view ──────────────────────────────
+  async function ohRenderForStudent() {
+    const slots = window._ttSlots || [];
+
+    // Build {teacherId → name} from the timetable. We dedupe by id and
+    // skip slots with no teacher assigned (admin scheduling sometimes
+    // leaves teacher_id null). If the student has no timetable yet,
+    // the office-hours panel stays hidden — there's nobody to show.
+    const teachers = new Map();
+    slots.forEach(s => {
+      if (s.teacher_id && !teachers.has(s.teacher_id)) {
+        teachers.set(s.teacher_id, s.teacher_name || 'Teacher');
+      }
+    });
+    if (teachers.size === 0) return;
+
+    document.getElementById('oh-title').textContent = 'Teacher Office Hours';
+    ohShow();
+    const body = document.getElementById('oh-body');
+    body.innerHTML = `<div class="skel-text-md" style="width:60%;"></div><div class="skel-text-md" style="width:80%;"></div><div class="skel-text-md" style="width:50%;"></div>`;
+
+    // Fetch in parallel; tolerate individual failures (one teacher's data
+    // shouldn't keep the others from rendering).
+    const entries = await Promise.all(
+      [...teachers.entries()].map(async ([tid, name]) => {
+        try {
+          const list = await API.officeHours.listForTeacher(tid);
+          return { tid, name, list: ohSortSlots(list || []) };
+        } catch {
+          return { tid, name, list: [] };
+        }
+      })
+    );
+
+    // Hide entirely if nobody has set any hours — keeps the page tidy
+    // for early-semester views where lecturers haven't filled this in.
+    const anyHours = entries.some(e => e.list.length > 0);
+    if (!anyHours) {
+      body.innerHTML = `<div class="oh-empty">None of your teachers have published office hours yet.</div>`;
+      return;
+    }
+
+    body.innerHTML = entries
+      .filter(e => e.list.length > 0)
+      .map(e => `
+        <div class="oh-teacher-block">
+          <div class="oh-teacher-name">
+            <a href="profile.html?user_id=${e.tid}" style="color:inherit;text-decoration:none;">
+              ${Utils.esc(e.name)}
+            </a>
+          </div>
+          ${e.list.map(s => `
+            <div class="oh-slot-line">
+              <span class="day">${Utils.esc(s.day_of_week || '—')}</span>
+              <span>${s.start_time ? Utils.formatTime(s.start_time) : '—'}
+                    – ${s.end_time   ? Utils.formatTime(s.end_time)   : '—'}</span>
+              ${s.location ? `<span style="color:#666;">📍 ${Utils.esc(s.location)}</span>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      `).join('');
+  }
+
+  // ── Boot the office-hours panel based on role ───────────────
+  // Wait for the timetable load to finish so the student branch has
+  // _ttSlots populated. We don't .catch — failures are surfaced inside
+  // the render functions, and the timetable's own error toast already
+  // covers the upstream case.
+  (async function bootOfficeHours() {
+    const role = Session.getRole();
+    if (role === 'TEACHER') {
+      await ohRenderTeacher();
+    } else if (role === 'STUDENT' || role === 'ADMIN') {
+      // Wait until loadTimetable() finishes populating _ttSlots.
+      // 50ms × 40 = 2s ceiling; if the timetable failed entirely,
+      // _ttSlots stays undefined and ohRenderForStudent() bails out.
+      for (let i = 0; i < 40 && !window._ttSlots; i++) {
+        await new Promise(r => setTimeout(r, 50));
+      }
+      await ohRenderForStudent();
+    }
+    // DEVELOPER: panel stays hidden.
+  })();
+
+  // Expose the remaining inline-onclick handlers to window so the markup
+  // (e.g. <div onclick="setWeekOffset(1,this)">) can still reach them now
+  // that this script lives inside an IIFE.
+  window.setWeekOffset      = setWeekOffset;
+  window.exportTimetablePDF = exportTimetablePDF;
+
+})();
+</script>
+</body>
+</html>

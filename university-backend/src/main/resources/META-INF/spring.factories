@@ -1,0 +1,9 @@
+org.springframework.boot.env.EnvironmentPostProcessor=\
+com.university.backend.config.DotenvEnvironmentPostProcessor
+
+# Same class is registered as an ApplicationListener so it can replay
+# its DeferredLog buffer once the LoggingSystem is initialized.
+# Spring will instantiate the class twice (once per interface) — that's
+# fine here because only the EPP instance writes to the static log buffer.
+org.springframework.context.ApplicationListener=\
+com.university.backend.config.DotenvEnvironmentPostProcessor

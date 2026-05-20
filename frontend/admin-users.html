@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>User Management — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    /* Scoped helpers — no edits to global stylesheet */
+    .role-section {
+      border-top: 1px dashed #d8d8d8;
+      margin-top: 16px;
+      padding-top: 12px;
+    }
+    .role-section h4 {
+      margin: 0 0 10px 0;
+      font-size: 0.85em;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #777;
+      font-weight: 600;
+    }
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .modal.modal-wide { max-width: 640px; }
+    .teaching-load-module {
+      border: 1px solid #e6e6e6;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      background: #fafafa;
+    }
+    .teaching-load-module .module-name {
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .teaching-load-module .module-meta {
+      font-size: 0.85em;
+      color: #555;
+    }
+    .teaching-load-summary {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 14px;
+      font-size: 0.9em;
+    }
+    .teaching-load-summary .stat {
+      background: #f3eef0;
+      padding: 6px 12px;
+      border-radius: 6px;
+    }
+    .teaching-load-summary .stat b {
+      color: #761C39;
+      margin-right: 4px;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 24px;
+      color: #888;
+      font-size: 0.9em;
+    }
+    /* Class delegate badge — small pill shown next to a student's name */
+    .delegate-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: #fef3c7; color: #92400e;
+      padding: 2px 8px; border-radius: 999px;
+      font-size: 0.7em; font-weight: 700; letter-spacing: 0.03em;
+      text-transform: uppercase;
+      margin-left: 6px; vertical-align: middle;
+      border: 1px solid #fde68a;
+    }
+    .delegate-badge::before { content: "★"; font-size: 0.85em; }
+    /* Slightly subtler look when the delegate filter checkbox is in the filter bar */
+    .delegate-filter {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px;
+      border: 1px solid #d8d8d8; border-radius: 8px;
+      background: white; cursor: pointer;
+      font-size: 0.9em; white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .delegate-filter:hover { background: #faf6f7; border-color: #b89aa4; }
+    .delegate-filter input { margin: 0; cursor: pointer; }
+    .delegate-filter.active {
+      background: #fef3c7; border-color: #fcd34d; color: #92400e; font-weight: 600;
+    }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <div class="flex justify-between items-center mb-3">
+        <div class="flex gap-2" style="flex-wrap:wrap;">
+          <input type="text" class="form-control" id="user-search"
+                 placeholder="Search users…" style="max-width:240px;"
+                 oninput="filterUsers()">
+          <select class="form-control" style="max-width:160px;background:white;"
+                  id="role-filter" onchange="filterUsers()">
+            <option value="">All Roles</option>
+            <option value="STUDENT">Students</option>
+            <option value="TEACHER">Teachers</option>
+            <option value="ADMIN">Admins</option>
+          </select>
+          <label class="delegate-filter" id="delegate-filter-label"
+                 title="Show only students marked as class delegates">
+            <input type="checkbox" id="delegate-filter" onchange="filterUsers()">
+            <span>★ Delegates only</span>
+          </label>
+        </div>
+        <div class="flex gap-2">
+          <button class="btn-outline auto-w" onclick="openCsvImportModal()">⬆ Import CSV</button>
+          <button class="btn-primary auto-w" onclick="openUserModal()">+ Add User</button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th><th>Username</th><th>Email</th>
+                <th>Role</th><th>Student ID</th><th>Section / Group</th><th>Status</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody">
+              <tr class="skel-table-row"><td colspan="8"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="8"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="8"><span></span></td></tr>
+              <tr class="skel-table-row"><td colspan="8"><span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ─── Add / Edit User Modal ─────────────────────────────────── -->
+      <div class="modal-overlay" id="user-modal" onclick="closeModal(event,'user-modal')">
+        <div class="modal modal-wide">
+          <div class="modal-title" id="user-modal-title">Add New User</div>
+
+          <!-- Core account fields (all roles) -->
+          <div class="form-group">
+            <label>Full Name</label>
+            <input type="text" class="form-control" id="u-name" placeholder="Youcef Boudiaf">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Username</label>
+              <input type="text" class="form-control" id="u-username" placeholder="y.boudiaf">
+            </div>
+            <div class="form-group">
+              <label>Email</label>
+              <input type="email" class="form-control" id="u-email" placeholder="y.boudiaf@universe.dz">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Role</label>
+              <select class="form-control" id="u-role" onchange="onRoleChange()">
+                <option value="STUDENT">Student</option>
+                <option value="TEACHER">Teacher</option>
+                <option value="ADMIN">Admin</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Temporary Password</label>
+              <input type="password" class="form-control" id="u-pass"
+                     placeholder="Will be changed on first login">
+            </div>
+          </div>
+
+          <!-- ─── STUDENT-only block (placement) ─── -->
+          <div class="role-section" id="student-fields">
+            <h4>Student Placement</h4>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Section</label>
+                <select class="form-control" id="u-section" onchange="onSectionChange()">
+                  <option value="">— No section yet —</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Group</label>
+                <select class="form-control" id="u-group">
+                  <option value="">— Pick a section first —</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Student ID Number</label>
+                <input type="text" class="form-control" id="u-student-id"
+                       placeholder="e.g. 2024001">
+              </div>
+              <div class="form-group">
+                <label>Enrollment Status</label>
+                <select class="form-control" id="u-enrollment-status">
+                  <option value="ACTIVE">Active</option>
+                  <option value="SUSPENDED">Suspended</option>
+                  <option value="GRADUATED">Graduated</option>
+                  <option value="WITHDRAWN">Withdrawn</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" id="u-is-delegate">
+                <span>Class delegate</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- ─── TEACHER-only block (profile metadata) ─── -->
+          <div class="role-section" id="teacher-fields">
+            <h4>Teacher Profile</h4>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Department</label>
+                <input type="text" class="form-control" id="u-department"
+                       placeholder="Computer Science">
+              </div>
+              <div class="form-group">
+                <label>Academic Rank</label>
+                <select class="form-control" id="u-academic-rank">
+                  <option value="PERMANENT">Permanent</option>
+                  <option value="ADJUNCT">Adjunct</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Office Location</label>
+                <input type="text" class="form-control" id="u-office-location"
+                       placeholder="Building A, Room 204">
+              </div>
+              <div class="form-group">
+                <label>Office Number</label>
+                <input type="text" class="form-control" id="u-office-number"
+                       placeholder="A-204">
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Research Area</label>
+              <input type="text" class="form-control" id="u-research-area"
+                     placeholder="Distributed systems, machine learning…">
+            </div>
+            <div class="form-group">
+              <label style="font-size:0.85em;color:#777;">
+                Module assignments are managed in the Timetable. The current
+                teaching load is shown in the user list (📚 button).
+              </label>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button class="btn-outline muted"
+                    onclick="document.getElementById('user-modal').classList.remove('open')">
+              Cancel
+            </button>
+            <button class="btn-primary auto-w" onclick="saveUser()">Save User</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── Teaching-Load Modal (for TEACHER rows) ─────────────────── -->
+      <div class="modal-overlay" id="load-modal" onclick="closeModal(event,'load-modal')">
+        <div class="modal modal-wide">
+          <div class="modal-title" id="load-modal-title">Teaching Load</div>
+          <div id="load-modal-body"><div class="skel-text-md" style="width:70%;"></div><div class="skel-text-md" style="width:55%;"></div><div class="skel-text-md" style="width:80%;"></div></div>
+          <div class="modal-actions">
+            <button class="btn-outline muted"
+                    onclick="document.getElementById('load-modal').classList.remove('open')">
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── CSV Import Modal ───────────────────────────────────────── -->
+      <div class="modal-overlay" id="csv-import-modal">
+        <div class="modal modal-wide">
+          <div class="modal-title">Bulk-import users from CSV</div>
+
+          <p class="text-sm" style="line-height:1.6;color:var(--text);margin-bottom:14px;">
+            Upload a CSV file where <strong>each row creates one user</strong>.
+            The first row must contain the column headers exactly as shown below.
+          </p>
+
+          <div style="background:var(--secondary-light);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px;">
+            <div style="font-weight:600;font-size:0.85rem;color:var(--primary);margin-bottom:8px;">📋 Column reference</div>
+            <table style="width:100%;font-size:0.82rem;border-collapse:collapse;">
+              <thead>
+                <tr style="color:var(--text-muted);text-align:left;border-bottom:1px solid var(--border);">
+                  <th style="padding:6px 8px;font-weight:600;">Column</th>
+                  <th style="padding:6px 8px;font-weight:600;">Required?</th>
+                  <th style="padding:6px 8px;font-weight:600;">Example</th>
+                </tr>
+              </thead>
+              <tbody style="font-family:'SF Mono',Monaco,monospace;font-size:0.78rem;">
+                <tr><td style="padding:5px 8px;"><strong>username</strong></td>     <td style="padding:5px 8px;color:var(--danger);">Yes</td>  <td style="padding:5px 8px;">john_doe</td></tr>
+                <tr><td style="padding:5px 8px;"><strong>full_name</strong></td>    <td style="padding:5px 8px;color:var(--danger);">Yes</td>  <td style="padding:5px 8px;">John Doe</td></tr>
+                <tr><td style="padding:5px 8px;"><strong>email</strong></td>        <td style="padding:5px 8px;color:var(--danger);">Yes</td>  <td style="padding:5px 8px;">john@universe.dz</td></tr>
+                <tr><td style="padding:5px 8px;"><strong>role</strong></td>         <td style="padding:5px 8px;color:var(--danger);">Yes</td>  <td style="padding:5px 8px;">STUDENT / TEACHER / ADMIN</td></tr>
+                <tr style="border-top:1px dashed var(--border);"><td style="padding:5px 8px;">password</td>          <td style="padding:5px 8px;color:var(--text-soft);">No*</td>      <td style="padding:5px 8px;">leave blank → auto-generated</td></tr>
+                <tr><td style="padding:5px 8px;">student_id_number</td> <td style="padding:5px 8px;color:var(--info);">Students</td>  <td style="padding:5px 8px;">2024-08912</td></tr>
+                <tr><td style="padding:5px 8px;">section_id</td>        <td style="padding:5px 8px;color:var(--info);">Students</td>  <td style="padding:5px 8px;">3 (numeric ID)</td></tr>
+                <tr><td style="padding:5px 8px;">group_id</td>          <td style="padding:5px 8px;color:var(--info);">Students</td>  <td style="padding:5px 8px;">7 (numeric ID)</td></tr>
+                <tr><td style="padding:5px 8px;">department</td>        <td style="padding:5px 8px;color:var(--warning);">Teachers</td>  <td style="padding:5px 8px;">Computer Science</td></tr>
+                <tr><td style="padding:5px 8px;">academic_rank</td>     <td style="padding:5px 8px;color:var(--warning);">Teachers</td>  <td style="padding:5px 8px;">Assistant / Permanent / Vacataire</td></tr>
+              </tbody>
+            </table>
+            <p class="text-xs text-muted" style="margin-top:10px;line-height:1.55;">
+              * If <code style="background:white;padding:1px 4px;border-radius:3px;">password</code> is empty,
+              a secure password is generated and (optionally) emailed to the user.
+              Section/group IDs can be found in <strong>Structure → Sections / Groups</strong>.
+            </p>
+          </div>
+
+          <div class="text-sm mb-3">
+            <a href="#" onclick="event.preventDefault();downloadCsvTemplate();" style="color:var(--primary);font-weight:600;">⬇ Download a template CSV</a>
+            <span class="text-muted"> — pre-filled with the right column headers.</span>
+          </div>
+
+          <div class="form-group">
+            <label>Choose CSV file</label>
+            <input type="file" id="csv-file-input" accept=".csv,text/csv" class="form-control">
+          </div>
+
+          <label class="text-sm" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="csv-send-welcome" checked>
+            Send a welcome email with login details (only when the password is auto-generated).
+          </label>
+          <div id="csv-import-result" style="display:none;margin-top:14px;"></div>
+          <div class="modal-actions">
+            <button class="btn-outline muted" onclick="document.getElementById('csv-import-modal').classList.remove('open')">Close</button>
+            <button class="btn-primary auto-w" id="csv-import-btn" onclick="runCsvImport()">Import</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('User Management', 'ADMIN')) throw new Error('Auth failed');
+
+// ─── State ────────────────────────────────────────────────────────────
+let _users    = [];
+let _editId   = null;
+let _sections = [];   // cached so we don't re-fetch on every modal open
+let _groupCache = {}; // sectionId -> [groups]
+
+function closeModal(e, id) { if (e.target.id === id) document.getElementById(id).classList.remove('open'); }
+
+// ─── Lookups (sections + groups) ──────────────────────────────────────
+async function loadSectionsOnce() {
+  if (_sections.length > 0) return;
+  try { _sections = await API.admin.getSections(); }
+  catch { _sections = []; }
+}
+async function getGroupsForSection(sectionId) {
+  if (!sectionId) return [];
+  if (_groupCache[sectionId]) return _groupCache[sectionId];
+  try {
+    const groups = await API.admin.getGroups(sectionId);
+    _groupCache[sectionId] = groups;
+    return groups;
+  } catch { return []; }
+}
+
+// ─── User list ────────────────────────────────────────────────────────
+async function loadUsers() {
+  _users = await API.admin.getUsers();
+  renderUsers(_users);
+}
+function filterUsers() {
+  const q    = document.getElementById('user-search').value.toLowerCase();
+  const role = document.getElementById('role-filter').value;
+  const delegatesOnly = document.getElementById('delegate-filter').checked;
+
+  // Visually highlight the delegate filter pill when it's on, and auto-narrow
+  // to STUDENT role for clarity (delegates are a student-only concept).
+  const label = document.getElementById('delegate-filter-label');
+  if (label) label.classList.toggle('active', delegatesOnly);
+
+  renderUsers(_users.filter(u => {
+    if (delegatesOnly && !(u.role === 'STUDENT' && u.is_delegate)) return false;
+    if (role && u.role !== role) return false;
+    if (q && !(u.full_name.toLowerCase().includes(q) ||
+               u.username.toLowerCase().includes(q) ||
+               u.email.toLowerCase().includes(q))) return false;
+    return true;
+  }));
+}
+function renderUsers(users) {
+  const roleBadge = { STUDENT: 'badge-primary', TEACHER: 'badge-info', ADMIN: 'badge-danger' };
+  const enrollBadge = { ACTIVE: 'badge-success', PAUSED: 'badge-warning', EXCLUDED: 'badge-danger' };
+  document.getElementById('users-tbody').innerHTML = users.map(u => {
+    // Student-specific info cells
+    const studentIdCell = u.role === 'STUDENT'
+      ? `<td class="text-sm">${u.student_id_number
+          ? `<span class="fw-600">${Utils.esc(u.student_id_number)}</span>`
+          : '<span class="text-muted">—</span>'}</td>`
+      : '<td class="text-muted text-sm">—</td>';
+
+    const sectionCell = u.role === 'STUDENT'
+      ? `<td class="text-sm">${u.specialty_name
+          ? `<span>${Utils.esc(u.specialty_name)}</span>` +
+            (u.study_year ? ` <span class="text-muted">Y${u.study_year}</span>` : '') +
+            (u.section_name ? ` · <span class="text-muted">Sec ${Utils.esc(u.section_name)}</span>` : '') +
+            (u.group_number  ? ` · <span class="text-muted">G${u.group_number}</span>` : '')
+          : '<span class="text-muted">No section</span>'}</td>`
+      : '<td class="text-muted text-sm">—</td>';
+
+    const statusBadge = !u.is_active
+      ? `<span class="badge badge-muted">Inactive</span>`
+      : (u.role === 'STUDENT' && u.enrollment_status
+        ? `<span class="badge ${enrollBadge[u.enrollment_status] || 'badge-muted'}">${u.enrollment_status}</span>`
+        : `<span class="badge badge-success">Active</span>`);
+
+    // Class-delegate marker: only ever present for STUDENT rows. The backend
+    // returns `is_delegate: true` for students whose profile flag is set.
+    const delegateBadge = (u.role === 'STUDENT' && u.is_delegate)
+      ? `<span class="delegate-badge" title="Class delegate">Delegate</span>`
+      : '';
+
+    return `<tr>
+      <td class="fw-600">${Utils.esc(u.full_name)}${delegateBadge}</td>
+      <td class="text-muted text-sm">${Utils.esc(u.username)}</td>
+      <td class="text-muted text-sm">${Utils.esc(u.email)}</td>
+      <td><span class="badge ${roleBadge[u.role] || 'badge-muted'}">${u.role}</span></td>
+      ${studentIdCell}
+      ${sectionCell}
+      <td>${statusBadge}</td>
+      <td>
+        <button class="btn-outline muted sm" onclick="editUser(${u.user_id})">Edit</button>
+        ${u.role === 'TEACHER'
+          ? `<button class="btn-outline primary sm" title="Teaching load" onclick="showTeachingLoad(${u.user_id}, '${Utils.esc(u.full_name)}')">📚 Load</button>`
+          : ''}
+        <button class="btn-outline primary sm" title="Send password reset email"
+                onclick="sendResetEmail(${u.user_id}, '${Utils.esc(u.full_name)}')">
+          🔑 Reset
+        </button>
+        <button class="btn-outline ${u.is_active ? 'danger' : 'primary'} sm"
+                onclick="toggleActive(${u.user_id})">
+          ${u.is_active ? 'Deactivate' : 'Activate'}
+        </button>
+        <button class="btn-outline danger sm" title="Permanently remove this user"
+                onclick="deleteUser(${u.user_id}, '${Utils.esc(u.full_name)}')">
+          🗑 Delete
+        </button>
+      </td>
+    </tr>`;
+  }).join('') ||
+    '<tr><td colspan="8" class="text-center text-muted" style="padding:32px;">No users found.</td></tr>';
+}
+
+// ─── Modal: open / role-toggle / section-cascade ──────────────────────
+async function openUserModal() {
+  _editId = null;
+  document.getElementById('user-modal-title').textContent = 'Add New User';
+  // Clear all fields
+  ['u-name','u-username','u-email','u-pass','u-student-id',
+   'u-department','u-office-location','u-office-number','u-research-area']
+    .forEach(id => document.getElementById(id).value = '');
+  document.getElementById('u-role').value = 'STUDENT';
+  document.getElementById('u-enrollment-status').value = 'ACTIVE';
+  document.getElementById('u-academic-rank').value = 'PERMANENT';
+  document.getElementById('u-is-delegate').checked = false;
+
+  await loadSectionsOnce();
+  populateSectionDropdown();
+  resetGroupDropdown('— Pick a section first —');
+  onRoleChange(); // show the right block
+
+  document.getElementById('user-modal').classList.add('open');
+}
+
+function populateSectionDropdown(selectedId) {
+  const sel = document.getElementById('u-section');
+  sel.innerHTML = '<option value="">— No section yet —</option>' +
+    _sections.map(s =>
+      `<option value="${s.section_id}" ${selectedId == s.section_id ? 'selected' : ''}>
+         ${Utils.esc(s.specialty_name || '')}${s.study_year ? ' · Year ' + s.study_year : ''} — Section ${Utils.esc(s.name)}
+       </option>`
+    ).join('');
+}
+function resetGroupDropdown(placeholder) {
+  document.getElementById('u-group').innerHTML =
+    `<option value="">${placeholder}</option>`;
+}
+async function onSectionChange() {
+  const sectionId = document.getElementById('u-section').value;
+  if (!sectionId) {
+    resetGroupDropdown('— Pick a section first —');
+    return;
+  }
+  const groups = await getGroupsForSection(sectionId);
+  if (groups.length === 0) {
+    resetGroupDropdown('— No groups in this section —');
+    return;
+  }
+  document.getElementById('u-group').innerHTML =
+    '<option value="">— Section-wide (no specific group) —</option>' +
+    groups.map(g => `<option value="${g.group_id}">${Utils.esc(g.name)}</option>`).join('');
+}
+
+function onRoleChange() {
+  const role = document.getElementById('u-role').value;
+  document.getElementById('student-fields').style.display = role === 'STUDENT' ? '' : 'none';
+  document.getElementById('teacher-fields').style.display = role === 'TEACHER' ? '' : 'none';
+}
+
+// ─── Modal: edit existing user ────────────────────────────────────────
+async function editUser(id) {
+  const u = _users.find(x => x.user_id === id);
+  if (!u) return;
+  _editId = id;
+  document.getElementById('user-modal-title').textContent = 'Edit User';
+
+  // Core fields
+  document.getElementById('u-name').value     = u.full_name;
+  document.getElementById('u-username').value = u.username;
+  document.getElementById('u-email').value    = u.email;
+  document.getElementById('u-role').value     = u.role;
+  document.getElementById('u-pass').value     = '';
+
+  await loadSectionsOnce();
+  populateSectionDropdown();
+  resetGroupDropdown('— Pick a section first —');
+  onRoleChange();
+
+  // Pull the matching profile, if any
+  if (u.role === 'STUDENT') {
+    try {
+      const sp = await API.admin.getStudentProfile(id);
+      document.getElementById('u-student-id').value         = sp.student_id_number || '';
+      document.getElementById('u-enrollment-status').value  = sp.enrollment_status || 'ACTIVE';
+      document.getElementById('u-is-delegate').checked      = !!sp.is_delegate;
+      if (sp.section_id) {
+        document.getElementById('u-section').value = sp.section_id;
+        await onSectionChange();
+        if (sp.group_id) document.getElementById('u-group').value = sp.group_id;
+      }
+    } catch {
+      // No profile yet — leave defaults blank
+      document.getElementById('u-student-id').value = '';
+      document.getElementById('u-enrollment-status').value = 'ACTIVE';
+      document.getElementById('u-is-delegate').checked = false;
+    }
+  } else if (u.role === 'TEACHER') {
+    try {
+      const tp = await API.admin.getTeacherProfile(id);
+      document.getElementById('u-department').value      = tp.department      || '';
+      document.getElementById('u-office-location').value = tp.office_location || '';
+      document.getElementById('u-office-number').value   = tp.office_number   || '';
+      document.getElementById('u-research-area').value   = tp.research_area   || '';
+      document.getElementById('u-academic-rank').value   = tp.academic_rank   || 'PERMANENT';
+    } catch {
+      // No profile yet — leave defaults blank
+      ['u-department','u-office-location','u-office-number','u-research-area']
+        .forEach(id => document.getElementById(id).value = '');
+      document.getElementById('u-academic-rank').value = 'PERMANENT';
+    }
+  }
+
+  document.getElementById('user-modal').classList.add('open');
+}
+
+// ─── Save (create OR update) ──────────────────────────────────────────
+async function saveUser() {
+  const role = document.getElementById('u-role').value;
+
+  // Core account fields
+  const data = {
+    full_name: document.getElementById('u-name').value.trim(),
+    username:  document.getElementById('u-username').value.trim(),
+    email:     document.getElementById('u-email').value.trim(),
+    role:      role,
+    is_active: true,
+  };
+  const pw = document.getElementById('u-pass').value;
+  if (pw) data.password = pw;
+
+  if (!data.full_name || !data.username || !data.email) {
+    Utils.toast('Please fill in name, username and email.', 'warning');
+    return;
+  }
+
+  // Role-specific fields
+  if (role === 'STUDENT') {
+    const sec = document.getElementById('u-section').value;
+    const grp = document.getElementById('u-group').value;
+    if (sec) data.section_id = parseInt(sec, 10);
+    if (grp) data.group_id   = parseInt(grp, 10);
+    const sid = document.getElementById('u-student-id').value.trim();
+    if (sid) data.student_id_number = sid;
+    data.enrollment_status = document.getElementById('u-enrollment-status').value;
+    data.is_delegate = document.getElementById('u-is-delegate').checked;
+  } else if (role === 'TEACHER') {
+    const dept = document.getElementById('u-department').value.trim();
+    const ol   = document.getElementById('u-office-location').value.trim();
+    const on   = document.getElementById('u-office-number').value.trim();
+    const ra   = document.getElementById('u-research-area').value.trim();
+    if (dept) data.department      = dept;
+    if (ol)   data.office_location = ol;
+    if (on)   data.office_number   = on;
+    if (ra)   data.research_area   = ra;
+    data.academic_rank = document.getElementById('u-academic-rank').value;
+  }
+
+  try {
+    if (_editId) {
+      // Two-step: update the user core, then the role-specific profile.
+      // The user-update endpoint knows about full_name / email / is_active,
+      // and now also `password` (admin-set temporary). We forward `password`
+      // only when the admin actually typed something — otherwise the field
+      // would overwrite the existing password with an empty hash.
+      const existingUser = _users.find(x => x.user_id === _editId);
+      const coreOnly = {
+        full_name: data.full_name,
+        email:     data.email,
+        is_active: existingUser ? existingUser.is_active : true,
+      };
+      if (data.password) coreOnly.password = data.password;
+      await API.admin.updateUser(_editId, coreOnly);
+
+      if (role === 'STUDENT') {
+        const profilePayload = {
+          section_id:        data.section_id ?? null,
+          group_id:          data.group_id   ?? null,
+          student_id_number: data.student_id_number ?? '',
+          enrollment_status: data.enrollment_status,
+          is_delegate:       data.is_delegate,
+        };
+        await API.admin.updateStudentProfile(_editId, profilePayload);
+      } else if (role === 'TEACHER') {
+        const profilePayload = {
+          department:      data.department      ?? '',
+          office_location: data.office_location ?? '',
+          office_number:   data.office_number   ?? '',
+          research_area:   data.research_area   ?? '',
+          academic_rank:   data.academic_rank,
+        };
+        await API.admin.updateTeacherProfile(_editId, profilePayload);
+      }
+    } else {
+      // Single-shot create — backend creates user AND matching profile in one transaction
+      await API.admin.createUser(data);
+    }
+    document.getElementById('user-modal').classList.remove('open');
+    if (_editId && data.password) {
+      Utils.toast(`User updated. Temporary password set — share it with ${data.full_name} directly.`, 'success');
+    } else {
+      Utils.toast(`User ${_editId ? 'updated' : 'created'} successfully!`, 'success');
+    }
+    loadUsers();
+  } catch (err) {
+    Utils.toast((err && err.message) ? err.message : 'Failed to save user.', 'error');
+  }
+}
+
+// ─── Status toggle ────────────────────────────────────────────────────
+async function toggleActive(id) {
+  const u = _users.find(x => x.user_id === id);
+  if (!confirm(`${u.is_active ? 'Deactivate' : 'Activate'} ${u.full_name}?`)) return;
+  try {
+    await API.admin.updateUser(id, { is_active: !u.is_active });
+    Utils.toast('User status updated.', 'success');
+    loadUsers();
+  } catch {
+    Utils.toast('Failed to update user.', 'error');
+  }
+}
+
+async function deleteUser(id, fullName) {
+  if (!confirm(
+    `Permanently delete "${fullName}"?\n\n` +
+    `This will remove the user account and all associated profile data. ` +
+    `Grades, attendance records and enrollments linked to this user will be soft-deleted.\n\n` +
+    `This action cannot be undone.`
+  )) return;
+  try {
+    await API.admin.deleteUser(id);
+    Utils.toast(`${fullName} has been deleted.`, 'success');
+    loadUsers();
+  } catch (e) {
+    Utils.toast('Failed to delete user: ' + (e.message || 'Unknown error'), 'error');
+  }
+}
+
+// ─── Admin-triggered password reset ───────────────────────────────────
+async function sendResetEmail(userId, fullName) {
+  if (!confirm(
+    `Send a password reset email to ${fullName}?\n\n` +
+    `They'll receive a link valid for 30 minutes. They still need to confirm ` +
+    `their email${'' /* and student ID for students */} on the reset page before the password actually changes.`
+  )) return;
+  try {
+    await API.admin.sendPasswordReset(userId);
+    Utils.toast(`Reset email sent to ${fullName}.`, 'success');
+  } catch (e) {
+    Utils.toast(
+      (e && e.message) ? e.message : 'Failed to send reset email.',
+      'error'
+    );
+  }
+}
+
+// ─── Teaching-load modal ──────────────────────────────────────────────
+async function showTeachingLoad(userId, fullName) {
+  document.getElementById('load-modal-title').textContent = `Teaching Load — ${fullName}`;
+  const body = document.getElementById('load-modal-body');
+  body.className = '';
+  body.innerHTML = '<div class="skel-text-md" style="width:70%;"></div><div class="skel-text-md" style="width:55%;"></div><div class="skel-text-md" style="width:80%;"></div>';
+  document.getElementById('load-modal').classList.add('open');
+
+  try {
+    const load = await API.admin.getTeachingLoad(userId);
+    if (!load.modules || load.modules.length === 0) {
+      body.className = 'empty-state';
+      body.innerHTML = `
+        <div>No timetable slots assigned yet.</div>
+        <div style="margin-top:8px;font-size:0.85em;">
+          To assign modules, create timetable slots in the Timetable admin page.
+        </div>`;
+      return;
+    }
+    body.className = '';
+    body.innerHTML = `
+      <div class="teaching-load-summary">
+        <span class="stat"><b>${load.distinct_modules}</b> modules</span>
+        <span class="stat"><b>${load.distinct_sections}</b> sections</span>
+        <span class="stat"><b>${load.distinct_groups}</b> groups</span>
+        <span class="stat"><b>${load.total_slots}</b> total slots</span>
+      </div>
+      ${load.modules.map(m => {
+        const sectionsStr = (m.sections || []).map(s => Utils.esc(s.section_name)).join(', ') || '—';
+        const groupsStr   = (m.groups   || []).map(g => Utils.esc(g.group_name)).join(', ')   || '—';
+        const typesStr    = (m.session_types || []).join(', ');
+        return `
+          <div class="teaching-load-module">
+            <div class="module-name">
+              ${Utils.esc(m.module_name || '')}
+              ${m.module_code ? `<span class="text-muted text-sm">(${Utils.esc(m.module_code)})</span>` : ''}
+            </div>
+            <div class="module-meta">
+              <b>Sections:</b> ${sectionsStr} &nbsp;·&nbsp;
+              <b>Groups:</b> ${groupsStr} &nbsp;·&nbsp;
+              <b>Types:</b> ${typesStr || '—'} &nbsp;·&nbsp;
+              <b>Slots:</b> ${m.slot_count}
+            </div>
+          </div>`;
+      }).join('')}
+    `;
+  } catch (err) {
+    body.className = 'empty-state';
+    body.textContent = (err && err.message) ? err.message : 'Failed to load teaching data.';
+  }
+}
+
+// ─── Boot ─────────────────────────────────────────────────────────────
+loadUsers().catch(() => Utils.toast('Failed to load users.', 'error'));
+
+// ─── CSV Import ───────────────────────────────────────────────────────
+function openCsvImportModal() {
+  document.getElementById('csv-file-input').value = '';
+  document.getElementById('csv-import-result').style.display = 'none';
+  document.getElementById('csv-import-result').innerHTML = '';
+  document.getElementById('csv-import-modal').classList.add('open');
+}
+
+function downloadCsvTemplate() {
+  const csv = 'username,full_name,email,role,password,student_id_number,section_id,group_id,department,academic_rank\n'
+            + 'jdoe,John Doe,jdoe@univ.edu,STUDENT,,2024-CS-001,,,,\n'
+            + 'asmith,Alice Smith,asmith@univ.edu,TEACHER,,,,,Computer Science,PERMANENT\n';
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'users-template.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function runCsvImport() {
+  const fileInput = document.getElementById('csv-file-input');
+  const file = fileInput.files[0];
+  if (!file) {
+    Utils.toast('Choose a CSV file first.', 'warning');
+    return;
+  }
+  const sendEmails = document.getElementById('csv-send-welcome').checked;
+  const btn = document.getElementById('csv-import-btn');
+  const result = document.getElementById('csv-import-result');
+  btn.disabled = true;
+  btn.textContent = 'Importing…';
+  result.style.display = 'block';
+  result.innerHTML = '<div class="text-muted text-sm">Uploading and processing…</div>';
+
+  try {
+    const res = await API.admin.importUsersCsv(file, sendEmails);
+    renderImportResult(res);
+    // Refresh the table behind the modal so the new rows show up
+    loadUsers();
+  } catch (e) {
+    result.innerHTML = `<div class="text-muted">Import failed: ${Utils.esc(e.message || '')}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Import';
+  }
+}
+
+function renderImportResult(res) {
+  const result   = document.getElementById('csv-import-result');
+  const created  = res.created || [];
+  const skipped  = res.skipped || [];
+  const total    = res.total ?? (created.length + skipped.length);
+
+  let html = `<div class="mb-2"><b>${created.length}</b> imported, <b>${skipped.length}</b> skipped (${total} total rows).</div>`;
+  if (skipped.length > 0) {
+    html += '<div class="card" style="background:#fff8e1;padding:10px;max-height:240px;overflow:auto;">';
+    html += '<div class="fw-600 text-sm mb-1">Skipped rows</div>';
+    html += '<table style="width:100%;font-size:0.85em;"><thead><tr><th style="text-align:left;">Row</th><th style="text-align:left;">Username</th><th style="text-align:left;">Reason</th></tr></thead><tbody>';
+    skipped.forEach(s => {
+      html += `<tr><td>${s.row ?? '?'}</td><td>${Utils.esc(s.username || '')}</td><td>${Utils.esc(s.error || '')}</td></tr>`;
+    });
+    html += '</tbody></table></div>';
+  }
+  if (created.length > 0) {
+    html += `<div class="text-sm text-muted mt-2">Created users: ${created.slice(0, 10).map(c => Utils.esc(c.username || '')).join(', ')}${created.length > 10 ? `, +${created.length - 10} more` : ''}</div>`;
+  }
+  result.innerHTML = html;
+}
+</script>
+</body>
+</html>

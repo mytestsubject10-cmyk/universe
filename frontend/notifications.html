@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Notifications — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .notif-toolbar {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      margin-bottom: 16px;
+    }
+    .notif-toolbar .form-control { max-width: 320px; }
+    .notif-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+    .notif-chip {
+      padding: 6px 12px; border-radius: 999px; cursor: pointer;
+      background: var(--surface-2, #f3f4f6); border: 1px solid var(--border, #e5e7eb);
+      font-size: 0.85em; user-select: none;
+    }
+    .notif-chip.active {
+      background: var(--primary); color: #fff; border-color: var(--primary);
+    }
+    .notif-row {
+      display: flex; gap: 12px; padding: 14px 16px;
+      border-bottom: 1px solid var(--border, #e5e7eb);
+      cursor: pointer; transition: background 0.12s;
+    }
+    .notif-row:hover { background: var(--surface-2, #f9fafb); }
+    .notif-row.unread { background: rgba(59, 130, 246, 0.05); }
+    .notif-row.unread .notif-row-title { font-weight: 600; }
+    .notif-icon-cell {
+      flex: 0 0 36px; height: 36px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--surface-2, #f3f4f6); font-size: 1.1em;
+    }
+    .notif-content { flex: 1; min-width: 0; }
+    .notif-row-title { font-size: 0.95em; margin-bottom: 2px; }
+    .notif-row-body { font-size: 0.85em; color: var(--text-muted, #6b7280); margin-bottom: 4px; }
+    .notif-row-meta { font-size: 0.75em; color: var(--text-muted, #9ca3af); }
+    .notif-empty-state {
+      text-align: center; padding: 60px 20px; color: var(--text-muted, #6b7280);
+    }
+    .notif-empty-state .big-icon { font-size: 3em; margin-bottom: 12px; opacity: 0.4; }
+    .notif-stats { font-size: 0.85em; color: var(--text-muted, #6b7280); margin-left: auto; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+
+      <p class="text-muted text-sm mb-3" style="margin-top:-4px;">
+        All notifications from grades, assignments, messages and more.
+      </p>
+
+      <div class="card">
+        <div class="notif-toolbar">
+          <input type="text" id="notif-search" class="form-control"
+                 placeholder="Search notifications…" oninput="onSearch()">
+          <div class="notif-filters" id="notif-filters">
+            <span class="notif-chip active" data-filter="all"   onclick="setFilter(this,'all')">All</span>
+            <span class="notif-chip"        data-filter="unread" onclick="setFilter(this,'unread')">Unread</span>
+            <span class="notif-chip"        data-filter="read"   onclick="setFilter(this,'read')">Read</span>
+          </div>
+          <span class="notif-stats" id="notif-stats"></span>
+          <button class="btn btn-secondary btn-sm" onclick="markAllRead()">Mark all read</button>
+        </div>
+
+        <div id="notif-typebar" class="notif-filters" style="margin-bottom:12px;"></div>
+
+        <div id="notif-results"></div>
+      </div>
+
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Notifications')) throw new Error('Auth failed');
+
+// ─────────────────────────────────────────────
+// State
+// ─────────────────────────────────────────────
+let _all       = [];     // full unfiltered list
+let _statusFilter = 'all';   // all | unread | read
+let _typeFilter   = '';      // '' = all types, else exact type string
+let _search       = '';
+
+// Map known notification types to a friendly label + icon. Unknown types
+// fall back to a generic bell. New types added by future services will
+// auto-appear in the type filter bar (see renderTypeBar).
+const TYPE_META = {
+  GRADE_POSTED:        { label: 'Grades',        icon: '📊' },
+  ASSIGNMENT_CREATED:  { label: 'Assignments',   icon: '📝' },
+  ASSIGNMENT_DUE:      { label: 'Assignments',   icon: '⏰' },
+  ASSIGNMENT_GRADED:   { label: 'Assignments',   icon: '✅' },
+  MESSAGE_RECEIVED:    { label: 'Messages',      icon: '💬' },
+  ANNOUNCEMENT:        { label: 'Announcements', icon: '📢' },
+  ATTENDANCE:          { label: 'Attendance',    icon: '✅' },
+  DISCUSSION_REPLY:    { label: 'Discussions',   icon: '🗣' },
+};
+
+function metaFor(type) {
+  return TYPE_META[type] || { label: type || 'General', icon: '🔔' };
+}
+
+// ─────────────────────────────────────────────
+// Load + render
+// ─────────────────────────────────────────────
+async function load() {
+  try {
+    _all = await API.notifications.getMy();
+    // Newest first. Defensive — backend ordering isn't guaranteed.
+    _all.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    renderTypeBar();
+    render();
+  } catch (e) {
+    document.getElementById('notif-results').innerHTML =
+      '<div class="notif-empty-state">Could not load notifications.</div>';
+  }
+}
+
+function renderTypeBar() {
+  // Build the type chip row from whatever distinct types appear in the data.
+  const types = [...new Set(_all.map(n => n.type).filter(Boolean))];
+  const bar = document.getElementById('notif-typebar');
+  if (types.length === 0) { bar.innerHTML = ''; return; }
+
+  bar.innerHTML =
+    `<span class="notif-chip active" data-type="" onclick="setTypeFilter(this,'')">All types</span>` +
+    types.map(t => {
+      const m = metaFor(t);
+      return `<span class="notif-chip" data-type="${Utils.esc(t)}" onclick="setTypeFilter(this, ${JSON.stringify(t).replace(/"/g,'&quot;')})">${m.icon} ${Utils.esc(m.label)}</span>`;
+    }).join('');
+}
+
+function render() {
+  const list = filtered();
+  const stats = document.getElementById('notif-stats');
+  const unreadCount = _all.filter(n => !n.is_read).length;
+  stats.textContent = `${unreadCount} unread · ${_all.length} total`;
+
+  const container = document.getElementById('notif-results');
+  if (list.length === 0) {
+    container.innerHTML = `
+      <div class="notif-empty-state">
+        <div class="big-icon">🔔</div>
+        <div>${_all.length === 0 ? "You don't have any notifications yet." : 'No notifications match these filters.'}</div>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = list.map(n => {
+    const m = metaFor(n.type);
+    const cls = 'notif-row' + (n.is_read ? '' : ' unread');
+    const linkAttr = n.link ? n.link : '';
+    return `
+      <div class="${cls}" onclick="onClickRow(${n.notification_id}, ${JSON.stringify(linkAttr).replace(/"/g,'&quot;')})">
+        <div class="notif-icon-cell">${m.icon}</div>
+        <div class="notif-content">
+          <div class="notif-row-title">${Utils.esc(n.title || '')}</div>
+          <div class="notif-row-body">${Utils.esc(n.body || '')}</div>
+          <div class="notif-row-meta">${Utils.esc(m.label)} · ${Utils.timeAgo(n.created_at)}</div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function filtered() {
+  return _all.filter(n => {
+    if (_statusFilter === 'unread' && n.is_read)  return false;
+    if (_statusFilter === 'read'   && !n.is_read) return false;
+    if (_typeFilter && n.type !== _typeFilter)   return false;
+    if (_search) {
+      const q = _search.toLowerCase();
+      const hay = ((n.title || '') + ' ' + (n.body || '')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+// ─────────────────────────────────────────────
+// Event handlers
+// ─────────────────────────────────────────────
+function setFilter(el, value) {
+  document.querySelectorAll('#notif-filters .notif-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  _statusFilter = value;
+  render();
+}
+
+function setTypeFilter(el, value) {
+  document.querySelectorAll('#notif-typebar .notif-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  _typeFilter = value;
+  render();
+}
+
+let _searchTimer = null;
+function onSearch() {
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(() => {
+    _search = document.getElementById('notif-search').value.trim();
+    render();
+  }, 150);
+}
+
+async function onClickRow(id, link) {
+  // Mark read locally so the row updates instantly, then fire-and-forget
+  // the server call. If the link is set we navigate; otherwise we just
+  // re-render in place.
+  const target = _all.find(n => n.notification_id === id);
+  if (target && !target.is_read) {
+    target.is_read = true;
+    render();
+    try { await API.notifications.markRead(id); } catch (_) {}
+  }
+  if (link && link.length > 0) {
+    window.location.href = link;
+  }
+}
+
+async function markAllRead() {
+  try {
+    await API.notifications.markAllRead();
+    _all.forEach(n => n.is_read = true);
+    render();
+    // Sync the bell badge + pulse in the header so it drops to 0 immediately.
+    await loadNotifications();
+    Utils.toast('All notifications marked as read.', 'success');
+  } catch (e) {
+    Utils.toast('Could not mark all as read.', 'error');
+  }
+}
+
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grade Audit — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+  <style>
+    .audit-toolbar {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      margin-bottom: 16px;
+    }
+    .seg-toggle {
+      display: inline-flex; gap: 0;
+      border: 1px solid var(--border, #e5e7eb);
+      border-radius: 8px; overflow: hidden;
+    }
+    .seg-toggle button {
+      background: transparent; border: none; padding: 7px 16px;
+      cursor: pointer; font-size: 0.88em; color: #555; white-space: nowrap;
+    }
+    .seg-toggle button.active { background: var(--primary); color: #fff; }
+
+    .picker-wrap { position: relative; flex: 1; max-width: 420px; }
+    .picker-results {
+      position: absolute; top: 100%; left: 0; right: 0;
+      background: #fff; border: 1px solid var(--border, #e5e7eb);
+      border-radius: 8px; max-height: 280px; overflow-y: auto;
+      z-index: 30; box-shadow: 0 4px 18px rgba(0,0,0,0.08); display: none;
+    }
+    .picker-results.open { display: block; }
+    .picker-row {
+      display: flex; gap: 10px; padding: 9px 12px; cursor: pointer; align-items: center;
+    }
+    .picker-row:hover { background: var(--surface-2, #f9fafb); }
+    .picker-avatar {
+      width: 30px; height: 30px; border-radius: 50%;
+      background: var(--primary); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.78em; font-weight: 700; flex-shrink: 0;
+    }
+    .picker-avatar.module-icon { background: #6366f1; border-radius: 8px; font-size: 1em; }
+    .picker-name { font-size: 0.92em; font-weight: 600; }
+    .picker-sub  { font-size: 0.76em; color: var(--text-muted, #6b7280); }
+
+    .current-banner {
+      background: var(--surface-2, #f3f4f6); border-radius: 8px;
+      padding: 10px 14px; display: flex; align-items: center; gap: 12px;
+      margin-bottom: 14px;
+    }
+    .current-banner .picker-avatar { width: 36px; height: 36px; font-size: 0.9em; }
+    .current-banner-clear {
+      margin-left: auto; background: none; border: none;
+      color: var(--text-muted, #6b7280); cursor: pointer; font-size: 1.2em;
+    }
+
+    .audit-row {
+      display: flex; gap: 12px; padding: 14px 16px;
+      border-bottom: 1px solid var(--border, #e5e7eb);
+    }
+    .audit-row:last-child { border-bottom: none; }
+    .audit-icon {
+      flex: 0 0 36px; height: 36px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--surface-2, #f3f4f6); font-size: 1.05em;
+    }
+    .audit-icon.created  { background: #dcfce7; color: #166534; }
+    .audit-icon.deleted  { background: #fee2e2; color: #991b1b; }
+    .audit-icon.restored { background: #dbeafe; color: #1e40af; }
+    .audit-icon.edited   { background: #fef3c7; color: #92400e; }
+
+    .audit-body { flex: 1; min-width: 0; }
+    .audit-headline {
+      font-size: 0.95em; margin-bottom: 4px;
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    }
+    .audit-tag {
+      display: inline-block; font-size: 0.7em; font-weight: 700;
+      padding: 1px 8px; border-radius: 6px; letter-spacing: 0.4px;
+    }
+    .audit-tag.created  { background: #dcfce7; color: #166534; }
+    .audit-tag.deleted  { background: #fee2e2; color: #991b1b; }
+    .audit-tag.restored { background: #dbeafe; color: #1e40af; }
+    .audit-tag.edited   { background: #fef3c7; color: #92400e; }
+
+    .marks-shift {
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 0.85em; color: var(--text-muted, #6b7280);
+    }
+    .marks-shift .arrow { margin: 0 6px; color: #9ca3af; }
+    .marks-shift .new-mark.up   { color: #166534; font-weight: 600; }
+    .marks-shift .new-mark.down { color: #991b1b; font-weight: 600; }
+    .marks-shift .new-mark.same { color: #6b7280; }
+
+    .audit-reason {
+      background: #fafafa; border-radius: 6px; padding: 8px 12px;
+      margin-top: 6px; font-size: 0.86em; line-height: 1.45;
+      white-space: pre-wrap; border-left: 3px solid var(--border, #e5e7eb);
+    }
+    .audit-meta { font-size: 0.78em; color: var(--text-muted, #9ca3af); margin-top: 4px; }
+    .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted, #6b7280); }
+    .empty-state .big { font-size: 3em; margin-bottom: 12px; opacity: 0.4; }
+  </style>
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body">
+
+      <p style="font-size:0.88em; color:var(--text-muted,#6b7280); margin:0 0 20px;">
+        Read-only audit trail of every grade change — who made it, when, and why.
+        Teachers cannot access this log.
+      </p>
+
+      <div class="card" style="padding:20px 24px;">
+
+        <div class="audit-toolbar">
+          <div class="seg-toggle">
+            <button id="tab-recent"  class="active" onclick="setTab('recent')">🕐 Recent activity</button>
+            <button id="tab-student"             onclick="setTab('student')">👤 By student</button>
+            <button id="tab-module"              onclick="setTab('module')">📚 By module</button>
+          </div>
+
+          <!-- Student picker -->
+          <div id="student-picker-wrap" class="picker-wrap" style="display:none;">
+            <input type="text" id="student-search" class="form-control"
+                   placeholder="Search a student by name…"
+                   oninput="onStudentSearch()" autocomplete="off">
+            <div id="student-picker-results" class="picker-results"></div>
+          </div>
+
+          <!-- Module picker -->
+          <div id="module-picker-wrap" class="picker-wrap" style="display:none;">
+            <input type="text" id="module-search" class="form-control"
+                   placeholder="Search a module by name…"
+                   oninput="onModuleSearch()" autocomplete="off">
+            <div id="module-picker-results" class="picker-results"></div>
+          </div>
+        </div>
+
+        <div id="current-banner"></div>
+        <div id="audit-results">
+          <div class="empty-state"><div class="big">⏳</div><div>Loading recent grade changes…</div></div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+// Admin-only page — the App.init helper handles auth guard, sidebar render,
+// topbar avatar, search wiring, and notification bell. The previous version
+// of this file tried to do all that by hand with an old layout class
+// scheme (.layout / .topbar / .main-col) that no longer exists in
+// style.css, leaving the entire content area blank.
+if (!App.init('Grade Audit', 'ADMIN')) throw new Error('Auth failed');
+
+// ── State ─────────────────────────────────────────────────────────────────
+let _tab      = 'recent';
+let _selected = null;   // { type:'student'|'module', id, name, sub }
+
+// ── Tab switching ─────────────────────────────────────────────────────────
+function setTab(t) {
+  _tab = t;
+  ['recent','student','module'].forEach(id =>
+    document.getElementById('tab-' + id).classList.toggle('active', id === t)
+  );
+  document.getElementById('student-picker-wrap').style.display = t === 'student' ? '' : 'none';
+  document.getElementById('module-picker-wrap').style.display  = t === 'module'  ? '' : 'none';
+
+  if (t === 'recent') {
+    _selected = null; renderBanner(); loadRecent();
+  } else {
+    if (_selected && _selected.type === t) {
+      loadForSelected();
+    } else {
+      _selected = null; renderBanner();
+      document.getElementById('audit-results').innerHTML =
+        '<div class="empty-state"><div class="big">🔍</div><div>Search for a ' + t + ' above to see grade history.</div></div>';
+    }
+  }
+}
+
+// ── Pickers ───────────────────────────────────────────────────────────────
+document.addEventListener('click', e => {
+  if (!e.target.closest('#student-picker-wrap') && !e.target.closest('#module-picker-wrap')) {
+    document.getElementById('student-picker-results').classList.remove('open');
+    document.getElementById('module-picker-results').classList.remove('open');
+  }
+});
+
+function selectEntity(type, id, name, sub) {
+  _selected = { type, id, name, sub };
+  document.getElementById(type === 'student' ? 'student-search' : 'module-search').value = '';
+  document.getElementById(type === 'student' ? 'student-picker-results' : 'module-picker-results').classList.remove('open');
+  renderBanner();
+  loadForSelected();
+}
+
+function clearSelected() {
+  _selected = null; renderBanner();
+  document.getElementById('audit-results').innerHTML =
+    '<div class="empty-state"><div class="big">🔍</div><div>Search for a ' + _tab + ' above to see grade history.</div></div>';
+}
+
+function renderBanner() {
+  const el = document.getElementById('current-banner');
+  if (!_selected) { el.innerHTML = ''; return; }
+  const isModule = _selected.type === 'module';
+  const icon = isModule ? '📚' : (_selected.name||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+  el.innerHTML = '<div class="current-banner">' +
+    '<div class="picker-avatar ' + (isModule ? 'module-icon' : '') + '">' + Utils.esc(icon) + '</div>' +
+    '<div><div class="picker-name">' + Utils.esc(_selected.name||'') + '</div>' +
+    '<div class="picker-sub">' + Utils.esc(_selected.sub||'') + '</div></div>' +
+    '<button class="current-banner-clear" onclick="clearSelected()" title="Clear">×</button></div>';
+}
+
+// ── Student search ────────────────────────────────────────────────────────
+let _stTimer = null;
+function onStudentSearch() { clearTimeout(_stTimer); _stTimer = setTimeout(doStudentSearch, 220); }
+async function doStudentSearch() {
+  const q = document.getElementById('student-search').value.trim();
+  const list = document.getElementById('student-picker-results');
+  if (!q) { list.classList.remove('open'); return; }
+  try {
+    const results = await API.users.search(q, 'STUDENT');
+    list.innerHTML = results.length ? results.slice(0,12).map(u => {
+      const initials = (u.full_name||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+      return '<div class="picker-row" onclick="selectEntity(\'student\',' + u.user_id + ',' +
+        JSON.stringify(u.full_name) + ',' + JSON.stringify(u.subtitle||'') + ')">' +
+        '<div class="picker-avatar">' + Utils.esc(initials) + '</div>' +
+        '<div style="flex:1;min-width:0;"><div class="picker-name">' + Utils.esc(u.full_name||'') + '</div>' +
+        '<div class="picker-sub">' + Utils.esc(u.subtitle||'') + '</div></div></div>';
+    }).join('') : '<div class="picker-row"><div class="picker-name text-muted">No matches.</div></div>';
+    list.classList.add('open');
+  } catch {
+    list.innerHTML = '<div class="picker-row"><div class="picker-name text-muted">Search failed.</div></div>';
+    list.classList.add('open');
+  }
+}
+
+// ── Module search ─────────────────────────────────────────────────────────
+let _allModules = [], _modLoaded = false, _modTimer = null;
+async function ensureModulesLoaded() {
+  if (_modLoaded) return;
+  try { _allModules = await API.admin.getModules(); } catch { _allModules = []; }
+  _modLoaded = true;
+}
+function onModuleSearch() { clearTimeout(_modTimer); _modTimer = setTimeout(doModuleSearch, 180); }
+async function doModuleSearch() {
+  await ensureModulesLoaded();
+  const q = document.getElementById('module-search').value.trim().toLowerCase();
+  const list = document.getElementById('module-picker-results');
+  if (!q) { list.classList.remove('open'); return; }
+  const matched = _allModules
+    .filter(m => (m.name||'').toLowerCase().includes(q) || (m.code||'').toLowerCase().includes(q))
+    .slice(0, 12);
+  list.innerHTML = matched.length ? matched.map(m => {
+    return '<div class="picker-row" onclick="selectEntity(\'module\',' + m.module_id + ',' +
+      JSON.stringify(m.name) + ',' + JSON.stringify(m.code||'') + ')">' +
+      '<div class="picker-avatar module-icon">📚</div>' +
+      '<div style="flex:1;min-width:0;"><div class="picker-name">' + Utils.esc(m.name||'') + '</div>' +
+      '<div class="picker-sub">' + Utils.esc(m.code||'') + '</div></div></div>';
+  }).join('') : '<div class="picker-row"><div class="picker-name text-muted">No modules match.</div></div>';
+  list.classList.add('open');
+}
+
+// ── Loaders ───────────────────────────────────────────────────────────────
+async function loadRecent() {
+  document.getElementById('audit-results').innerHTML =
+    '<div class="empty-state"><div class="big">⏳</div><div>Loading recent changes…</div></div>';
+  try { renderRows(await API.grades.getRecentHistory(50), 'recent'); }
+  catch { document.getElementById('audit-results').innerHTML =
+    '<div class="empty-state"><div class="big">⚠️</div><div>Could not load recent changes.</div></div>'; }
+}
+
+async function loadForSelected() {
+  if (!_selected) return;
+  document.getElementById('audit-results').innerHTML =
+    '<div class="empty-state"><div class="big">⏳</div><div>Loading history…</div></div>';
+  try {
+    const rows = _selected.type === 'student'
+      ? await API.grades.getStudentHistory(_selected.id)
+      : await API.grades.getModuleHistory(_selected.id);
+    renderRows(rows, _selected.type);
+  } catch {
+    document.getElementById('audit-results').innerHTML =
+      '<div class="empty-state"><div class="big">⚠️</div><div>Could not load history for ' + Utils.esc(_selected.name) + '.</div></div>';
+  }
+}
+
+// ── Rendering ─────────────────────────────────────────────────────────────
+function renderRows(rows, mode) {
+  const root = document.getElementById('audit-results');
+  if (!rows || !rows.length) {
+    const msgs = { recent:'No grade changes recorded yet.', student:'This student has no grade-change history.', module:'No grade changes recorded for this module.' };
+    root.innerHTML = '<div class="empty-state"><div class="big">📭</div><div>' + (msgs[mode]||'No history found.') + '</div></div>';
+    return;
+  }
+  root.innerHTML = rows.map(rowToHtml).join('');
+}
+
+function classify(reason) {
+  const r = (reason||'').trim();
+  if (r.startsWith('[CREATED]'))  return { kind:'created',  tag:'CREATED',  icon:'➕' };
+  if (r.startsWith('[DELETED]'))  return { kind:'deleted',  tag:'DELETED',  icon:'🗑' };
+  if (r.startsWith('[RESTORED]')) return { kind:'restored', tag:'RESTORED', icon:'↩' };
+  return                                 { kind:'edited',   tag:'EDITED',   icon:'✏️' };
+}
+function stripTag(r) { return (r||'').replace(/^\[(CREATED|DELETED|RESTORED)\]\s*/,''); }
+function fmtMark(v) { if (v==null) return '—'; const n=parseFloat(v); return isNaN(n)?'—':n.toFixed(2); }
+function shiftHtml(oldM, newM) {
+  const oldN = oldM==null?null:parseFloat(oldM), newN = newM==null?null:parseFloat(newM);
+  const dir = (oldN!=null&&newN!=null) ? (newN>oldN?'up':newN<oldN?'down':'same') : 'same';
+  return '<span class="marks-shift">'+fmtMark(oldM)+'<span class="arrow">→</span><span class="new-mark '+dir+'">'+fmtMark(newM)+'</span></span>';
+}
+
+function rowToHtml(h) {
+  const c = classify(h.change_reason);
+  const rt = stripTag(h.change_reason);
+  const when = h.changed_at ? new Date(h.changed_at).toLocaleString() : '';
+  const ago  = h.changed_at ? Utils.timeAgo(h.changed_at) : '';
+  return '<div class="audit-row">' +
+    '<div class="audit-icon ' + c.kind + '">' + c.icon + '</div>' +
+    '<div class="audit-body">' +
+      '<div class="audit-headline">' +
+        '<span class="audit-tag ' + c.kind + '">' + c.tag + '</span>' +
+        '<strong>' + Utils.esc(h.module_name||'Module') + '</strong>' +
+        '<span class="text-muted text-sm">·</span>' +
+        '<span class="text-sm">' + Utils.esc(h.student_name||'') + '</span>' +
+        '<span class="text-muted text-sm">·</span>' +
+        shiftHtml(h.old_final_mark, h.new_final_mark) +
+      '</div>' +
+      (rt ? '<div class="audit-reason">' + Utils.esc(rt) + '</div>' : '') +
+      '<div class="audit-meta">' + ago + ' · ' + Utils.esc(when) +
+        (h.changed_by_name ? ' · by ' + Utils.esc(h.changed_by_name) : '') +
+      '</div>' +
+    '</div></div>';
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────────
+loadRecent();
+</script>
+</body>
+</html>

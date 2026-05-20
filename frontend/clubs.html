@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Clubs — UniVerse</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .club-card  { transition: box-shadow .15s ease; }
+    .club-card:hover { box-shadow: 0 4px 14px rgba(0,0,0,0.08); }
+    .club-meta  { color:#6b7280; font-size:0.85em; }
+    .leader-pill {
+      display:inline-block; padding:2px 8px; border-radius:999px;
+      background:#fef3c7; color:#92400e;
+      font-size:0.72em; font-weight:600; margin-left:6px;
+    }
+    .member-pill {
+      display:inline-block; padding:2px 8px; border-radius:999px;
+      background:#dbeafe; color:#1e40af;
+      font-size:0.72em; font-weight:600; margin-left:6px;
+    }
+    .members-list {
+      max-height:240px; overflow-y:auto;
+      border:1px solid #e5e7eb; border-radius:8px;
+      padding:6px 8px; background:#f9fafb;
+    }
+    .members-list .row {
+      display:flex; justify-content:space-between; align-items:center;
+      padding:4px 0; font-size:0.88em;
+      border-bottom:1px solid #eef0f2;
+    }
+    .members-list .row:last-child { border-bottom:none; }
+  </style>
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+</head>
+<body>
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+<div class="app-wrapper">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main-content">
+    <header class="top-header" id="top-header">
+      <button class="hamburger-btn" onclick="openSidebar()">☰</button>
+    </header>
+    <div class="page-body" id="page-body">
+
+      <!-- Tabs: Browse / My clubs -->
+      <div class="tab-bar mb-3">
+        <div class="tab-item active" id="tab-browse" onclick="switchTab('browse')">Browse</div>
+        <div class="tab-item"        id="tab-mine"   onclick="switchTab('mine')">My Clubs</div>
+      </div>
+
+      <!-- Browse pane -->
+      <div id="pane-browse">
+        <div id="club-grid" class="grid grid-2" style="gap:16px;">
+          <div class="card skeleton" style="height:140px;"></div>
+          <div class="card skeleton" style="height:140px;"></div>
+        </div>
+      </div>
+
+      <!-- My clubs pane -->
+      <div id="pane-mine" style="display:none;">
+        <div id="my-clubs-list">
+          <div class="card skeleton" style="height:140px;"></div>
+        </div>
+      </div>
+
+    <!-- Detail / composer modal -->
+<div id="club-modal" class="modal-overlay" style="display:none;" onclick="if(event.target===this)closeClubModal()">
+  <div class="modal" style="max-width:640px;">
+      <button class="modal-close" onclick="closeClubModal()">×</button>
+      <h2 id="cm-title" class="modal-title"></h2>
+
+    <p id="cm-description" class="text-muted text-sm" style="margin-bottom:8px;"></p>
+    <div id="cm-leader-line" class="text-sm" style="margin-bottom:12px;"></div>
+
+    <h3 class="text-sm fw-600 mb-1">Members (<span id="cm-member-count">0</span>)</h3>
+    <div class="members-list mb-3" id="cm-members"></div>
+
+    <!-- Leader-only composer (or admin) -->
+    <div id="cm-composer" style="display:none;border-top:1px solid #e5e7eb;padding-top:14px;">
+      <h3 class="text-sm fw-600 mb-2">Post club announcement</h3>
+      <div class="form-group">
+        <label>Title</label>
+        <input type="text" class="form-control" id="cm-ann-title" placeholder="Announcement title…">
+      </div>
+      <div class="form-group">
+        <label>Message</label>
+        <textarea class="form-control" id="cm-ann-body" rows="4" placeholder="Write your message…" style="border-radius:12px;"></textarea>
+      </div>
+      <div class="form-group flex items-center gap-2">
+        <input type="checkbox" id="cm-ann-pinned" style="width:16px;height:16px;">
+        <label for="cm-ann-pinned" style="margin:0;cursor:pointer;">📌 Pin this announcement</label>
+      </div>
+      <p class="text-muted text-xs mb-2">Visible to club members, plus all teachers and administrators.</p>
+      <button class="btn-primary auto-w" id="cm-ann-send" onclick="sendClubAnnouncement()">📢 Send to club</button>
+    </div>
+
+    <div class="modal-actions">
+      <button id="cm-leave-btn" class="btn-outline danger" style="display:none;" onclick="leaveCurrent()">Leave club</button>
+      <button id="cm-join-btn"  class="btn-primary auto-w" style="display:none;" onclick="joinCurrent()">Join club</button>
+      <button class="btn-outline muted" onclick="closeClubModal()">Close</button>
+    </div>
+  </div>
+</div>
+    </div>
+  </main>
+</div>
+
+
+
+<div id="toast-container"></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+function openSidebar()  { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-overlay').classList.remove('open'); }
+
+if (!App.init('Clubs')) throw new Error('Auth failed');
+
+const role = Session.getRole();
+const me   = Session.get()?.user?.user_id || null;
+
+let _clubs   = [];   // full list from /api/clubs
+let _current = null; // currently open club in modal
+
+// ─────────── Tabs ───────────
+function switchTab(which) {
+  document.getElementById('tab-browse').classList.toggle('active', which === 'browse');
+  document.getElementById('tab-mine'  ).classList.toggle('active', which === 'mine');
+  document.getElementById('pane-browse').style.display = which === 'browse' ? 'block' : 'none';
+  document.getElementById('pane-mine'  ).style.display = which === 'mine'   ? 'block' : 'none';
+  if (which === 'mine') renderMyClubs();
+}
+
+// ─────────── Initial load ───────────
+async function init() {
+  try {
+    _clubs = await API.clubs.list();
+    renderClubGrid();
+  } catch (e) {
+    document.getElementById('club-grid').innerHTML =
+      `<div class="empty-state"><div class="empty-state-icon">🎭</div>
+       <div class="empty-state-title">Could not load clubs</div>
+       <p class="text-muted text-sm">${Utils.esc(e.message || 'Please try again later.')}</p></div>`;
+  }
+}
+
+// ─────────── Browse pane ───────────
+function renderClubGrid() {
+  const grid = document.getElementById('club-grid');
+  if (_clubs.length === 0) {
+    grid.innerHTML = `
+      <div class="empty-state" style="grid-column:1/-1;">
+        <div class="empty-state-icon">🎭</div>
+        <div class="empty-state-title">No clubs yet</div>
+        <p class="text-muted text-sm">Check back later — admins are still setting things up.</p>
+      </div>`;
+    return;
+  }
+  grid.innerHTML = _clubs.map(c => clubCard(c)).join('');
+}
+
+function clubCard(c) {
+  const tag = c.is_leader ? '<span class="leader-pill">★ Leader</span>'
+            : c.is_member ? '<span class="member-pill">Member</span>'
+            : '';
+  const desc = c.description
+        ? `<p class="text-sm" style="color:#444;line-height:1.5;margin:6px 0;">${Utils.esc(c.description)}</p>`
+        : `<p class="text-muted text-sm" style="margin:6px 0;font-style:italic;">No description.</p>`;
+  return `
+    <div class="card club-card" style="cursor:pointer;" onclick="openClubModal(${c.club_id})">
+      <div class="flex justify-between items-center mb-1">
+        <h3 class="serif text-primary" style="font-size:1.05rem;margin:0;">
+          ${Utils.esc(c.name)}${tag}
+        </h3>
+      </div>
+      ${desc}
+      <div class="club-meta">
+        ${c.leader_name ? `Leader: <strong>${Utils.esc(c.leader_name)}</strong> · ` : ''}
+        ${c.member_count} member${c.member_count === 1 ? '' : 's'}
+      </div>
+    </div>`;
+}
+
+// ─────────── My clubs pane ───────────
+function renderMyClubs() {
+  const list = document.getElementById('my-clubs-list');
+  const mine = _clubs.filter(c => c.is_leader || c.is_member);
+  if (mine.length === 0) {
+    list.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon">🎭</div>
+        <div class="empty-state-title">You're not in any club yet</div>
+        <p class="text-muted text-sm">Browse the list and join one that looks interesting.</p>
+      </div>`;
+    return;
+  }
+  list.innerHTML = `<div class="grid grid-2" style="gap:16px;">${mine.map(clubCard).join('')}</div>`;
+}
+
+// ─────────── Modal ───────────
+async function openClubModal(clubId) {
+  document.getElementById('club-modal').style.display = 'flex';
+  document.getElementById('cm-title').textContent = 'Loading…';
+  document.getElementById('cm-description').textContent = '';
+  document.getElementById('cm-leader-line').innerHTML = '';
+  document.getElementById('cm-members').innerHTML = '<div class="text-muted text-xs">Loading…</div>';
+  document.getElementById('cm-composer').style.display = 'none';
+  document.getElementById('cm-leave-btn').style.display = 'none';
+  document.getElementById('cm-join-btn').style.display = 'none';
+
+  try {
+    _current = await API.clubs.detail(clubId);
+  } catch (e) {
+    document.getElementById('cm-title').textContent = 'Club not found';
+    document.getElementById('cm-members').innerHTML =
+      `<div class="text-muted text-xs">${Utils.esc(e.message || 'Could not load this club.')}</div>`;
+    return;
+  }
+
+  document.getElementById('cm-title').textContent = _current.name;
+  document.getElementById('cm-description').textContent =
+    _current.description || 'No description.';
+
+  document.getElementById('cm-leader-line').innerHTML = _current.leader_name
+    ? `Leader: <strong>${Utils.esc(_current.leader_name)}</strong>`
+    : `<span class="text-muted">No leader assigned yet.</span>`;
+
+  // Members
+  const members = _current.members || [];
+  document.getElementById('cm-member-count').textContent = members.length;
+  document.getElementById('cm-members').innerHTML = members.length === 0
+    ? '<div class="text-muted text-xs">No members yet.</div>'
+    : members.map(m => `
+        <div class="row">
+          <span>${Utils.esc(m.full_name)}</span>
+          <span class="text-muted text-xs">${m.joined_at || ''}</span>
+        </div>`).join('');
+
+  // Action buttons (students only)
+  if (role === 'STUDENT') {
+    if (_current.is_leader) {
+      // Leaders cannot leave — they'd orphan the club.
+      // Admin must reassign or remove leader status.
+    } else if (_current.is_member) {
+      document.getElementById('cm-leave-btn').style.display = 'inline-flex';
+    } else {
+      document.getElementById('cm-join-btn').style.display = 'inline-flex';
+    }
+  }
+
+  // Composer: leader of this club, OR admin
+  if (_current.is_leader || role === 'ADMIN') {
+    document.getElementById('cm-composer').style.display = 'block';
+    document.getElementById('cm-ann-title').value = '';
+    document.getElementById('cm-ann-body').value  = '';
+    document.getElementById('cm-ann-pinned').checked = false;
+  }
+}
+
+function closeClubModal() {
+  document.getElementById('club-modal').style.display = 'none';
+  _current = null;
+}
+
+async function joinCurrent() {
+  if (!_current) return;
+  try {
+    await API.clubs.join(_current.club_id);
+    Utils.toast(`Joined "${_current.name}".`, 'success');
+    await refreshAndReopen();
+  } catch (e) {
+    Utils.toast(e.message || 'Could not join.', 'error');
+  }
+}
+
+async function leaveCurrent() {
+  if (!_current) return;
+  if (!confirm(`Leave "${_current.name}"? You'll stop receiving its announcements.`)) return;
+  try {
+    await API.clubs.leave(_current.club_id);
+    Utils.toast(`Left "${_current.name}".`, 'success');
+    await refreshAndReopen();
+  } catch (e) {
+    Utils.toast(e.message || 'Could not leave.', 'error');
+  }
+}
+
+async function refreshAndReopen() {
+  const id = _current?.club_id;
+  _clubs = await API.clubs.list();
+  renderClubGrid();
+  if (document.getElementById('tab-mine').classList.contains('active')) renderMyClubs();
+  if (id) await openClubModal(id);
+}
+
+async function sendClubAnnouncement() {
+  if (!_current) return;
+  const title = document.getElementById('cm-ann-title').value.trim();
+  const body  = document.getElementById('cm-ann-body').value.trim();
+  if (!title || !body) {
+    Utils.toast('Title and message are required.', 'warning');
+    return;
+  }
+  const btn = document.getElementById('cm-ann-send');
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  try {
+    await API.announcements.create({
+      title,
+      message: body,
+      is_pinned: document.getElementById('cm-ann-pinned').checked,
+      audience: 'CLUB',
+      club_id: _current.club_id,
+    });
+    Utils.toast('Announcement sent to club.', 'success');
+    document.getElementById('cm-ann-title').value = '';
+    document.getElementById('cm-ann-body').value  = '';
+    document.getElementById('cm-ann-pinned').checked = false;
+  } catch (e) {
+    Utils.toast(e.message || 'Failed to send.', 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📢 Send to club';
+  }
+}
+
+init();
+</script>
+</body>
+</html>
